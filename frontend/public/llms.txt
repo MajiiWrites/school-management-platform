@@ -1,0 +1,34 @@
+# Student Manager
+
+> Student Manager is a school management web app for schools and colleges. It helps a school take attendance, read student lists from a photo in English and Urdu, manage fees, send absent alerts to parents, record results, plan timetables, run payroll, and print certificates and ID cards — all in one place.
+
+## About
+
+Student Manager is built for schools and colleges, including schools in Pakistan. Each school gets its own account and dashboard. A school signs up with its school name, admin name and phone number, address, district and province, then adds classes, students, staff, fee structures, exams and timetables. Attendance is taken through a tokenized link the teacher opens — no login needed for the teacher link. Parents can view one student's attendance, results, fees, timetable, announcements and homework through a private tokenized parent-portal link.
+
+## Features
+
+- [Attendance](https://school-management-platform-majiicrafts.vercel.app/login): daily attendance (Present/Absent) through tokenized teacher links; attendance reports per class and per day; a day locks after submission and only the admin can unlock it.
+- [Student lists from a photo (OCR)](https://school-management-platform-majiicrafts.vercel.app/login): upload a photo of a handwritten or printed student list; names are read in English and Urdu and shown for review before saving.
+- [Fees](https://school-management-platform-majiicrafts.vercel.app/login): monthly fee structures per class, admission fee, fee records, partial payments, receipts and vouchers.
+- [Absent alerts](https://school-management-platform-majiicrafts.vercel.app/login): held drafts for absent students' parents, approved by the admin before sending; delivery by WhatsApp click-to-send or the school's own Android companion app and SIM.
+- [Results and report cards](https://school-management-platform-majiicrafts.vercel.app/login): exams (Monthly Test, Midterm, Annual), datesheets, marks entry, grading scales, toppers and printable report cards.
+- [Timetable](https://school-management-platform-majiicrafts.vercel.app/login): class timetables, including timetable creation from a photo.
+- [Staff and payroll](https://school-management-platform-majiicrafts.vercel.app/login): staff records, class/subject assignments, monthly payroll and printable pay slips.
+- [Certificates and ID cards](https://school-management-platform-majiicrafts.vercel.app/login): character, leaving and bonafide certificates, and student ID cards from saved records.
+- [Homework diary](https://school-management-platform-majiicrafts.vercel.app/login): homework per class with due dates, visible to parents in the parent portal.
+- [Admissions](https://school-management-platform-majiicrafts.vercel.app/login): an online admissions pipeline; admitting an applicant creates the student, the first fee record and a voucher.
+- [Parent portal](https://school-management-platform-majiicrafts.vercel.app/login): a private link per student showing attendance, results, fees, timetable, announcements, homework and messages.
+- [College mode](https://school-management-platform-majiicrafts.vercel.app/login): for colleges — programs, semesters, courses with credit hours, course marks and GPA/CGPA.
+- [Announcements, events and holidays](https://school-management-platform-majiicrafts.vercel.app/login): school announcements (draft and approval flow), calendar events and holidays.
+
+## Get started
+
+- [Sign up](https://school-management-platform-majiicrafts.vercel.app/signup): create a school account. Email verification is required before login.
+- [Log in](https://school-management-platform-majiicrafts.vercel.app/login): open your school dashboard.
+
+## Notes
+
+- The public homepage is at <https://school-management-platform-majiicrafts.vercel.app/>.
+- Everything behind login belongs to one school only; schools cannot see each other's data.
+- The developer is Majid Ali, a computer science student at The Islamia University of Bahawalpur (IUB), Pakistan. Contact: WhatsApp 03242699437, majidalioffical0@gmail.com.
