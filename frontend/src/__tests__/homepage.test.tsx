@@ -76,9 +76,9 @@ describe('homepage (logged out)', () => {
     // Section order by heading: hero h1, then the h2s in page order.
     const headings = Array.from(document.querySelectorAll('h1, h2')).map((h) => h.textContent);
     expect(headings).toEqual([
-      'Run your whole school from one place.',
-      'Everything a school needs, in one place',
-      'How it works',
+      'Less paperwork. More teaching. Your whole school, in one app.',
+      'Everything your school needs to grow',
+      'Running before the next bell',
       'About the Developer',
     ]);
 
@@ -142,16 +142,13 @@ describe('homepage (logged out)', () => {
     expect(document.body.textContent).not.toMatch(/School Manager/);
   });
 
-  it('gives every section a hover lift and shows a data-free hero preview', () => {
+  it('gives every section a hover lift', () => {
     renderHome();
 
-    // Hero preview: abstract placeholder shapes only — no numbers, no
-    // counts, no attendance/fees data of any kind on the homepage.
-    const mockup = screen.getByTestId('hero-mockup');
-    expect(mockup.className).toContain('hover:-translate-y-1.5');
-    expect(mockup.textContent).not.toMatch(/\d/);
-    expect(mockup.textContent).not.toMatch(/present|absent|leave|paid|due|fees|attendance/i);
-    expect(screen.getByText('One simple app for the whole school day.')).toBeTruthy();
+    // Design 3 (2026-11-29): the hero has no preview panel — it is a
+    // single centered column. The homepage still shows no data of any
+    // kind: no counts, no attendance/fees figures, nothing entered by
+    // any admin.
 
     // All eight feature cards rise on hover.
     const cards = document.querySelectorAll('article');
@@ -178,6 +175,6 @@ describe('homepage (logged in)', () => {
     authState.user = LOGGED_IN_USER;
     renderHome();
     expect(screen.getByText('Dashboard stub')).toBeTruthy();
-    expect(screen.queryByText('Run your whole school from one place.')).toBeNull();
+    expect(screen.queryByText('Less paperwork. More teaching. Your whole school, in one app.')).toBeNull();
   });
 });

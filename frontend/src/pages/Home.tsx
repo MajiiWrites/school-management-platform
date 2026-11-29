@@ -6,27 +6,23 @@ import DeveloperFooter from '../components/DeveloperFooter';
 /**
  * Public homepage at `/` — the front door for logged-out visitors.
  *
- * Sections, in order: navbar → hero → features → how it works →
- * developer details (LAST) → DeveloperFooter.
+ * Sections, in order: pattern strip → navbar → hero → features →
+ * how it works → developer details (LAST) → DeveloperFooter.
  *
  * Logged-in visitors never see this page: they are sent straight to
  * `/dashboard` (the portal index route moved there, so `/` is free for
  * this public page). All developer details come from
  * src/config/developer.ts — nothing here is hardcoded or invented.
  *
- * Colours are the app palette only (brand greens, amber accent, slate
- * neutrals on #f8fafc). Mobile-first: the navbar keeps the brand on the
- * left and both buttons on the right at 360 px — small text and padding
- * on the narrowest screens, larger from `sm` up.
- *
- * Engagement: every section has a hover lift — cards rise a little and
- * deepen their shadow when the cursor comes over them (transform +
- * shadow only, so the page layout never jumps). The hero shows a
- * div-built abstract preview of the app — placeholder shapes only, no
- * text, no numbers, no data of any kind (the homepage shows nothing
- * entered by any admin — no counts, no attendance, no fees, no live
- * data at all). Entrance animation is CSS-only (`home-fade-up` in
- * index.css) and disabled entirely for `prefers-reduced-motion`.
+ * Design 3 (2026-11-29, chosen by the owner from three mockups): clean
+ * modern minimal with light desi touches — white and very light slate
+ * bands, thin dark-green + gold accents, and one slim CSS-only
+ * geometric pattern strip (`.desi-pattern-strip` in index.css, no
+ * image asset). The hero is a single centered column with no preview
+ * panel. The page shows no data of any kind (no counts, no attendance,
+ * no fees, nothing entered by any admin). Entrance animation is
+ * CSS-only (`home-fade-up` in index.css) and disabled entirely for
+ * `prefers-reduced-motion`.
  */
 
 // Hover lift shared by every card/panel on the page: rises ~6px and
@@ -104,7 +100,9 @@ export default function HomePage() {
   const d = DEVELOPER;
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] text-slate-900">
+    <div className="min-h-screen bg-white text-slate-900">
+      {/* Slim desi pattern strip — the only ornament on the page. */}
+      <div className="desi-pattern-strip" aria-hidden="true" />
       {/* Navbar — brand big on the left, Login + Sign Up on the right. */}
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex w-full max-w-6xl items-center gap-1.5 px-4 py-3 sm:gap-2 sm:px-6">
@@ -132,91 +130,36 @@ export default function HomePage() {
       </header>
 
       <main>
-        {/* Hero — headline + dashboard mockup, soft palette glow behind. */}
-        <section className="relative overflow-hidden bg-brand-50">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full bg-brand-100 blur-3xl"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -bottom-28 -left-16 h-72 w-72 rounded-full bg-amber-100/70 blur-3xl"
-          />
-          <div className="relative mx-auto grid w-full max-w-6xl gap-10 px-4 py-12 sm:px-6 sm:py-16 lg:grid-cols-2 lg:items-center">
-            <div>
-              <h1
-                className="home-fade-up max-w-2xl text-3xl font-extrabold leading-tight text-brand-900 sm:text-5xl"
-              >
-                Run your whole school from one place.
-              </h1>
-              <p
-                className="home-fade-up mt-4 max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg"
-                style={{ animationDelay: '90ms' }}
-              >
-                Student Manager keeps attendance, fees, parent messages, results and timetables together — so a
-                school can run on one simple app, without paper registers.
-              </p>
-              <div
-                className="home-fade-up mt-6 flex flex-wrap gap-3"
-                style={{ animationDelay: '180ms' }}
-              >
-                <Link
-                  to="/signup"
-                  className={`rounded-lg bg-brand-700 px-5 py-3 text-sm font-medium text-white hover:bg-brand-900 sm:text-base ${BTN_LIFT}`}
-                >
-                  Create your school account
-                </Link>
-                <Link
-                  to="/login"
-                  className={`rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50 sm:text-base ${BTN_LIFT}`}
-                >
-                  Log in
-                </Link>
-              </div>
-            </div>
-
-            {/* App preview — abstract placeholder shapes only. No text,
-                no numbers, no counts, no attendance/fees data of any
-                kind: the homepage shows nothing entered by any admin. */}
-            <div
-              data-testid="hero-mockup"
-              className="home-fade-up relative rounded-2xl border border-slate-200 bg-white p-4 shadow-lg transition-all duration-300 ease-out hover:-translate-y-1.5 hover:shadow-2xl sm:p-5"
-              style={{ animationDelay: '270ms' }}
-              role="img"
-              aria-label="Illustration of the Student Manager app"
+        {/* Hero — single centered column, light slate band, thin gold
+            ring on the primary button. No preview panel, no data. */}
+        <section className="bg-[#f8fafc]">
+          <div className="mx-auto w-full max-w-3xl px-4 py-12 text-center sm:px-6 sm:py-16">
+            <h1 className="home-fade-up text-3xl font-extrabold leading-tight text-brand-900 sm:text-5xl">
+              Less paperwork. More teaching. Your whole school, in one app.
+            </h1>
+            <p
+              className="home-fade-up mx-auto mt-4 max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg"
+              style={{ animationDelay: '90ms' }}
             >
-              <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-                <span className="h-2.5 w-2.5 rounded-full bg-brand-500" />
-                <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
-                <span className="h-2.5 w-2.5 rounded-full bg-slate-300" />
-                <p className="ml-2 text-xs font-semibold text-slate-500">Student Manager · Dashboard</p>
-              </div>
-              <div className="mt-4 flex gap-3" aria-hidden="true">
-                {/* Sidebar silhouette */}
-                <div className="w-16 shrink-0 space-y-2.5 rounded-xl bg-brand-50 p-2.5 sm:w-20">
-                  <div className="h-2.5 w-4/5 rounded-full bg-brand-300" />
-                  <div className="h-2.5 w-full rounded-full bg-brand-200" />
-                  <div className="h-2.5 w-3/5 rounded-full bg-brand-200" />
-                  <div className="h-2.5 w-4/5 rounded-full bg-slate-200" />
-                  <div className="h-2.5 w-2/3 rounded-full bg-slate-200" />
-                </div>
-                {/* Content silhouette */}
-                <div className="flex-1 space-y-3">
-                  <div className="h-16 rounded-xl bg-gradient-to-r from-brand-100 via-brand-50 to-amber-100/70 sm:h-20" />
-                  <div className="flex gap-3">
-                    <div className="h-12 flex-1 rounded-xl bg-brand-100" />
-                    <div className="h-12 flex-1 rounded-xl bg-amber-100/80" />
-                  </div>
-                  <div className="flex gap-3">
-                    <div className="h-8 flex-1 rounded-lg bg-slate-100" />
-                    <div className="h-8 flex-1 rounded-lg bg-brand-50" />
-                    <div className="h-8 flex-1 rounded-lg bg-slate-100" />
-                  </div>
-                </div>
-              </div>
-              <p className="mt-4 text-center text-xs text-slate-400">
-                One simple app for the whole school day.
-              </p>
+              Student Manager handles attendance, fees, parent messages, results and timetables — so your energy
+              goes to the children, not the registers.
+            </p>
+            <div
+              className="home-fade-up mt-6 flex flex-wrap justify-center gap-3"
+              style={{ animationDelay: '180ms' }}
+            >
+              <Link
+                to="/signup"
+                className={`rounded-lg bg-brand-900 px-5 py-3 text-sm font-medium text-white ring-1 ring-amber-300/80 hover:bg-brand-700 sm:text-base ${BTN_LIFT}`}
+              >
+                Create your school account
+              </Link>
+              <Link
+                to="/login"
+                className={`rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50 sm:text-base ${BTN_LIFT}`}
+              >
+                Log in
+              </Link>
             </div>
           </div>
         </section>
@@ -224,11 +167,10 @@ export default function HomePage() {
         {/* Features */}
         <section className="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6">
           <h2 className="home-fade-up text-2xl font-bold text-slate-900 sm:text-3xl">
-            Everything a school needs, in one place
+            Everything your school needs to grow
           </h2>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600 sm:text-base">
-            Built for small schools: every daily job lives in the same app, so nothing is lost between notebooks,
-            phones and paper.
+            From the morning assembly to the last fee of the day — every daily job lives in one calm, simple app.
           </p>
           <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {FEATURES.map((f) => (
@@ -252,11 +194,11 @@ export default function HomePage() {
         </section>
 
         {/* How it works — 3 steps, joined by a dashed line on wide screens. */}
-        <section className="border-y border-slate-200 bg-white">
+        <section className="border-y border-slate-200 bg-[#f8fafc]">
           <div className="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6">
-            <h2 className="home-fade-up text-2xl font-bold text-slate-900 sm:text-3xl">How it works</h2>
+            <h2 className="home-fade-up text-2xl font-bold text-slate-900 sm:text-3xl">Running before the next bell</h2>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600 sm:text-base">
-              Three steps, and your school is running on it.
+              Three small steps, and your school is on Student Manager.
             </p>
             <ol className="relative mt-8 grid gap-4 sm:grid-cols-3">
               <div
@@ -266,7 +208,7 @@ export default function HomePage() {
               {STEPS.map((s, i) => (
                 <li
                   key={s.title}
-                  className={`group relative rounded-xl border border-slate-200 bg-[#f8fafc] p-5 hover:border-brand-200 ${LIFT}`}
+                  className={`group relative rounded-xl border border-slate-200 bg-white p-5 hover:border-brand-200 ${LIFT}`}
                 >
                   <p className="relative z-10 flex h-10 w-10 items-center justify-center rounded-full bg-brand-700 text-base font-bold text-white transition-transform duration-300 group-hover:scale-110">
                     {i + 1}

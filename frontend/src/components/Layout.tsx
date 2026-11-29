@@ -13,29 +13,34 @@ import MaintenanceGate from './MaintenanceGate'; // Platform Admin (2026-11-20):
 // P8-TOUR: guided tour (Phase 10 criterion E) — modal-based, no library.
 import GuidedTour, { startGuidedTour } from './GuidedTour';
 
-const NAV: { to: string; labelKey: string; icon: string; roles: Role[]; collegeOnly?: boolean }[] = [
+const NAV: { to: string; labelKey: string; icon: string; roles: Role[]; collegeOnly?: boolean; main?: boolean }[] = [
   // Platform Admin panel (2026-11-20) — platform_admin only, first in
   // the sidebar so the owner finds it immediately.
-  { to: '/platform', labelKey: 'platform-admin', icon: '🛡️', roles: ['platform_admin'] },
-  { to: '/dashboard', labelKey: 'dashboard', icon: '▦', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
-  { to: '/classes', labelKey: 'classes', icon: '▤', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
-  { to: '/students', labelKey: 'students', icon: '👥', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
+  { to: '/platform', labelKey: 'platform-admin', icon: '🛡️', roles: ['platform_admin'], main: true },
+  // Main options (2026-11-29 redesign): the sidebar shows ONLY these.
+  // Everything else renders behind the "More" toggle — no route is
+  // deleted, so approvals, recycle bin, settings and security stay
+  // reachable. `main` is a display flag only; navForRole still returns
+  // the full role-filtered list.
+  { to: '/dashboard', labelKey: 'dashboard', icon: '▦', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
+  { to: '/classes', labelKey: 'classes', icon: '▤', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
+  { to: '/students', labelKey: 'students', icon: '👥', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
   { to: '/parents', labelKey: 'parents', icon: '☎', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
   // Gaps Top 3 (2026-11-20): admissions pipeline + homework diary (both orgs).
   { to: '/admissions', labelKey: 'admissions', icon: '📋', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
   { to: '/homework', labelKey: 'homework', icon: '📚', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
-  { to: '/fees', labelKey: 'fees', icon: '₨', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
-  { to: '/messages', labelKey: 'messages', icon: '✉', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
+  { to: '/fees', labelKey: 'fees', icon: '₨', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
+  { to: '/messages', labelKey: 'messages', icon: '✉', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
   { to: '/reports', labelKey: 'reports', icon: '▧', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
   // 6B: results (OCR sheets, toppers, report cards)
-  { to: '/results', labelKey: 'results', icon: '🏆', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
+  { to: '/results', labelKey: 'results', icon: '🏆', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
   // College Mode — Programs nav, visible ONLY when org_type === 'College'.
   { to: '/college/programs', labelKey: 'college-programs', icon: '🎓', roles: ['admin', 'clerk', 'principal', 'platform_admin'], collegeOnly: true },
   // 6C-1: sessions / exams / timetable / staff & payroll.
   { to: '/sessions', labelKey: 'sessions', icon: '🗓', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
   { to: '/exams', labelKey: 'exams', icon: '📝', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
-  { to: '/timetable', labelKey: 'timetable', icon: '🕘', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
-  { to: '/staff', labelKey: 'staff-payroll', icon: '👩‍🏫', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
+  { to: '/timetable', labelKey: 'timetable', icon: '🕘', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
+  { to: '/staff', labelKey: 'staff-payroll', icon: '👩‍🏫', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
   // 6C-2: expenses, announcements, events, certificates, notifications.
   { to: '/expenses', labelKey: 'expenses', icon: '🧾', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
   { to: '/announcements', labelKey: 'announcements', icon: '📢', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
@@ -94,6 +99,27 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const { orgType } = useOrgType();
   const visibleNav = baseNav.filter((n) => !n.collegeOnly || showCollegeNav(orgType));
 
+  // Sidebar simplification (2026-11-29 redesign): only the `main`
+  // options render directly; the rest sit behind a "More" toggle.
+  // The toggle auto-opens when the current route is a "More" route, so
+  // the active item is never hidden — the user can still collapse it.
+  const mainNav = visibleNav.filter((n) => n.main);
+  const moreNav = visibleNav.filter((n) => !n.main);
+  const location = useLocation();
+  const onMoreRoute = moreNav.some(
+    (n) => location.pathname === n.to || location.pathname.startsWith(`${n.to}/`),
+  );
+  const [moreOpen, setMoreOpen] = useState(onMoreRoute);
+  useEffect(() => {
+    if (onMoreRoute) setMoreOpen(true);
+  }, [onMoreRoute]);
+
+  const navLinkClass = ({ isActive }: { isActive: boolean }) =>
+    cx(
+      'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium',
+      isActive ? 'bg-brand-100 text-brand-700' : 'text-slate-600 hover:bg-slate-100',
+    );
+
   return (
     <div className="flex h-full flex-col">
       <div className="border-b border-slate-200 px-4 py-4">
@@ -101,23 +127,49 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         <p className="truncate text-xs text-slate-500">{user?.school_name ?? 'Your school'}</p>
       </div>
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-3">
-        {visibleNav.map((n) => (
+        {mainNav.map((n) => (
           <NavLink
             key={n.to}
             to={n.to}
             end={n.to === '/dashboard'}
             onClick={onNavigate}
-            className={({ isActive }) =>
-              cx(
-                'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium',
-                isActive ? 'bg-brand-100 text-brand-700' : 'text-slate-600 hover:bg-slate-100',
-              )
-            }
+            className={navLinkClass}
           >
             <span className="w-5 text-center">{n.icon}</span>
             {nav(n.labelKey)}
           </NavLink>
         ))}
+        {moreNav.length > 0 && (
+          <>
+            <button
+              type="button"
+              onClick={() => setMoreOpen((v) => !v)}
+              aria-expanded={moreOpen}
+              className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-100"
+            >
+              <span className="w-5 text-center">⋯</span>
+              {nav('more')}
+              <span className="ml-auto text-xs" aria-hidden="true">
+                {moreOpen ? '▴' : '▾'}
+              </span>
+            </button>
+            {moreOpen && (
+              <div className="space-y-1 border-l-2 border-slate-100 pl-2">
+                {moreNav.map((n) => (
+                  <NavLink
+                    key={n.to}
+                    to={n.to}
+                    onClick={onNavigate}
+                    className={navLinkClass}
+                  >
+                    <span className="w-5 text-center">{n.icon}</span>
+                    {nav(n.labelKey)}
+                  </NavLink>
+                ))}
+              </div>
+            )}
+          </>
+        )}
       </nav>
       <div className="border-t border-slate-200 px-4 py-3 text-xs text-slate-500">
         <p className="truncate font-medium text-slate-700">{user?.email}</p>

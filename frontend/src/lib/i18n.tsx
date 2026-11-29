@@ -47,6 +47,9 @@ const NAV_LABELS: Record<string, { en: string; ur: string }> = {
   // College Mode — visible only when org_type === 'College'.
   college: { en: 'College', ur: 'کالج' },
   'college-programs': { en: 'Programs', ur: 'پروگرامز' },
+  // Sidebar "More" group (2026-11-29 redesign): the non-main nav items
+  // live behind this toggle instead of filling the sidebar.
+  more: { en: 'More', ur: 'مزید' },
 };
 
 const PAGE_TITLES: Record<string, { en: string; ur: string }> = {

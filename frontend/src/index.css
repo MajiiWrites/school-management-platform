@@ -66,3 +66,14 @@ body {
     animation: none;
   }
 }
+
+/* Desi accent strip (2026-11-29 homepage redesign, Design 3): a slim
+   geometric diamond lattice in brand green at low opacity — CSS only,
+   no image asset, so it costs nothing in bundle size. */
+.desi-pattern-strip {
+  height: 6px;
+  background-color: #f8fafc;
+  background-image:
+    repeating-linear-gradient(45deg, rgba(20, 83, 45, 0.28) 0 1px, transparent 1px 8px),
+    repeating-linear-gradient(-45deg, rgba(20, 83, 45, 0.28) 0 1px, transparent 1px 8px);
+}
