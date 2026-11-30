@@ -63,7 +63,7 @@ describe('homepage (logged out)', () => {
     renderHome();
 
     // Navbar: brand big on the left, Login + Sign Up on the right.
-    expect(screen.getByRole('link', { name: /Student Manager/ })).toHaveProperty('href');
+    expect(screen.getByRole('link', { name: /آسان تعلیم/ })).toHaveProperty('href');
     const logins = screen.getAllByRole('link', { name: 'Log in' });
     expect(logins.length).toBe(2); // navbar + hero CTA
     logins.forEach((l) => expect(l.getAttribute('href')).toBe('/login'));
@@ -138,7 +138,7 @@ describe('homepage (logged out)', () => {
 
   it('shows the new brand and no trace of the old one anywhere', () => {
     renderHome();
-    expect(screen.getByRole('link', { name: /Student Manager/ })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /آسان تعلیم/ })).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/School Manager/);
   });
 

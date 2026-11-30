@@ -77,3 +77,14 @@ body {
     repeating-linear-gradient(45deg, rgba(20, 83, 45, 0.28) 0 1px, transparent 1px 8px),
     repeating-linear-gradient(-45deg, rgba(20, 83, 45, 0.28) 0 1px, transparent 1px 8px);
 }
+
+/* Urdu brand wordmark (rebrand 2026-11-30, آسان تعلیم): Noto Nastaliq
+   Urdu, loaded from Google Fonts in index.html. Nastaliq's ascenders and
+   descenders are far taller than Latin text — the 2.1 line-height keeps
+   them from clipping inside single-line headers. Fallbacks cover devices
+   that already ship a Nastaliq face (Android, Windows Urdu support). */
+.brand-urdu {
+  font-family:
+    'Noto Nastaliq Urdu', 'Jameel Noori Nastaleeq', 'Alvi Nastaliq', 'Urdu Typesetting', serif;
+  line-height: 2.1;
+}

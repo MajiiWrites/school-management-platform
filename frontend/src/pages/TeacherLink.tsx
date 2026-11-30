@@ -5,6 +5,7 @@ import type { AttendanceStatus, TeacherLinkData } from '../lib/types';
 import { Badge, Button, Card, EmptyState, Spinner } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 import DeveloperFooter from '../components/DeveloperFooter';
+import { Brand } from '../components/Brand';
 import { cx } from '../lib/utils';
 
 type StatusMap = Record<string, AttendanceStatus>;
@@ -162,7 +163,7 @@ export default function TeacherLinkPage() {
   return (
     <div className="mx-auto min-h-screen w-full max-w-2xl bg-slate-50 px-4 py-6">
       <div className="mb-4 text-center">
-        <p className="text-xl font-bold text-brand-900">🏫 Student Manager</p>
+        <Brand size="md" />
         <p className="text-sm text-slate-500">Teacher attendance — no login needed</p>
       </div>
 

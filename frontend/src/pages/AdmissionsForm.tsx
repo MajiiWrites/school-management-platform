@@ -9,6 +9,7 @@ import { admissionsApi, ApiClientError } from '../lib/api';
 import type { AdmissionsFormData } from '../lib/types';
 import { Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner } from '../components/ui';
 import DeveloperFooter from '../components/DeveloperFooter';
+import { Brand } from '../components/Brand';
 
 export default function AdmissionsFormPage() {
   const { slug } = useParams<{ slug: string }>();
@@ -76,7 +77,7 @@ export default function AdmissionsFormPage() {
   return (
     <div className="mx-auto min-h-screen w-full max-w-2xl bg-slate-50 px-4 py-6">
       <div className="mb-4 text-center">
-        <p className="text-xl font-bold text-brand-900">🏫 Student Manager</p>
+        <Brand size="md" />
         <p className="text-sm text-slate-500">Admission inquiry — no login needed</p>
       </div>
 

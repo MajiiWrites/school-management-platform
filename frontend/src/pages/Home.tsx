@@ -2,6 +2,7 @@ import { Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { DEVELOPER } from '../config/developer';
 import DeveloperFooter from '../components/DeveloperFooter';
+import { Brand } from '../components/Brand';
 
 /**
  * Public homepage at `/` — the front door for logged-out visitors.
@@ -106,11 +107,8 @@ export default function HomePage() {
       {/* Navbar — brand big on the left, Login + Sign Up on the right. */}
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex w-full max-w-6xl items-center gap-1.5 px-4 py-3 sm:gap-2 sm:px-6">
-          <Link
-            to="/"
-            className="shrink-0 whitespace-nowrap text-lg font-extrabold text-brand-900 transition-colors hover:text-brand-700 sm:text-2xl"
-          >
-            🏫 Student Manager
+          <Link to="/" className="shrink-0 whitespace-nowrap transition-colors" aria-label="آسان تعلیم — home">
+            <Brand size="sm" className="sm:text-3xl" />
           </Link>
           <nav className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2" aria-label="Account">
             <Link
@@ -134,15 +132,21 @@ export default function HomePage() {
             ring on the primary button. No preview panel, no data. */}
         <section className="bg-[#f8fafc]">
           <div className="mx-auto w-full max-w-3xl px-4 py-12 text-center sm:px-6 sm:py-16">
-            <h1 className="home-fade-up text-3xl font-extrabold leading-tight text-brand-900 sm:text-5xl">
+            <div className="home-fade-up flex flex-col items-center">
+              <Brand size="md" className="sm:text-4xl" />
+              <p className="mt-1 text-[11px] font-semibold uppercase tracking-[0.35em] text-slate-400">
+                Asaan Taleem
+              </p>
+            </div>
+            <h1 className="home-fade-up mt-4 text-3xl font-extrabold leading-tight text-brand-900 sm:text-5xl">
               Less paperwork. More teaching. Your whole school, in one app.
             </h1>
             <p
               className="home-fade-up mx-auto mt-4 max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg"
               style={{ animationDelay: '90ms' }}
             >
-              Student Manager handles attendance, fees, parent messages, results and timetables — so your energy
-              goes to the children, not the registers.
+              Handles attendance, fees, parent messages, results and timetables — so your energy goes to the
+              children, not the registers.
             </p>
             <div
               className="home-fade-up mt-6 flex flex-wrap justify-center gap-3"
@@ -198,7 +202,7 @@ export default function HomePage() {
           <div className="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6">
             <h2 className="home-fade-up text-2xl font-bold text-slate-900 sm:text-3xl">Running before the next bell</h2>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600 sm:text-base">
-              Three small steps, and your school is on Student Manager.
+              Three small steps, and your school is up and running.
             </p>
             <ol className="relative mt-8 grid gap-4 sm:grid-cols-3">
               <div

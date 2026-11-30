@@ -10,6 +10,7 @@ import type { ParentPortalData } from '../lib/types';
 import { Badge, Card, EmptyState, Spinner, Tabs } from '../components/ui';
 import PortalInbox from '../components/PortalInbox';
 import DeveloperFooter from '../components/DeveloperFooter';
+import { Brand } from '../components/Brand';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -49,7 +50,7 @@ export default function ParentPortalPage() {
     return (
       <div className="mx-auto min-h-screen w-full max-w-2xl bg-slate-50 px-4 py-6">
         <div className="mb-4 text-center">
-          <p className="text-xl font-bold text-brand-900">🏫 Student Manager</p>
+          <Brand size="md" />
           <p className="text-sm text-slate-500">Parent portal — no login needed</p>
         </div>
         <EmptyState title="Link could not be opened" body={error || 'Ask the school admin for a fresh parent link.'} />
@@ -63,7 +64,7 @@ export default function ParentPortalPage() {
   return (
     <div className="mx-auto min-h-screen w-full max-w-2xl bg-slate-50 px-4 py-6">
       <div className="mb-4 text-center">
-        <p className="text-xl font-bold text-brand-900">🏫 Student Manager</p>
+        <Brand size="md" />
         <p className="text-sm text-slate-500">{data.school.name} · Parent portal</p>
       </div>
 

@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { platformApi } from '../lib/platform';
+import { Brand } from './Brand';
 
 export function usePlatformMaintenance(): { maintenance: boolean; loading: boolean } {
   const [maintenance, setMaintenance] = useState(false);
@@ -41,7 +42,7 @@ export function MaintenanceScreen() {
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
       <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm">
         <p className="text-4xl">🛠️</p>
-        <h1 className="mt-3 text-xl font-bold text-slate-900">Student Manager is under maintenance</h1>
+        <h1 className="mt-3 text-xl font-bold text-slate-900"><Brand size="sm" /> is under maintenance</h1>
         <p className="mt-2 text-sm text-slate-600">
           The platform is temporarily unavailable while we work on it. Please try again in a little while —
           your school&apos;s data is safe.

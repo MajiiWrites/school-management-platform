@@ -5,13 +5,14 @@ import { useAuth } from '../auth/AuthContext';
 import { api, ApiClientError, isAbortError } from '../lib/api';
 import { Button, Card, ErrorBanner, Field, inputCls } from '../components/ui';
 import DeveloperFooter from '../components/DeveloperFooter';
+import { Brand } from '../components/Brand';
 
 function AuthShell({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10">
       <div className="w-full max-w-md">
         <div className="mb-6 text-center">
-          <p className="text-2xl font-bold text-brand-900">🏫 Student Manager</p>
+          <Brand size="md" />
           <p className="mt-1 text-sm text-slate-500">Attendance · Parent SMS · Fees</p>
         </div>
         <Card className="p-6">

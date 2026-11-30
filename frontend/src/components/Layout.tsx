@@ -8,6 +8,7 @@ import { Spinner } from './ui';
 import { useLanguage } from '../lib/i18n';
 import { useOrgType, showCollegeNav } from '../lib/college';
 import DeveloperFooter from './DeveloperFooter';
+import { Brand } from './Brand';
 import IdleTimeout from './IdleTimeout'; // 6D component (added by its agent; import was missing)
 import MaintenanceGate from './MaintenanceGate'; // Platform Admin (2026-11-20): maintenance-mode gate
 // P8-TOUR: guided tour (Phase 10 criterion E) — modal-based, no library.
@@ -123,7 +124,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col">
       <div className="border-b border-slate-200 px-4 py-4">
-        <p className="text-lg font-bold text-brand-900">🏫 Student Manager</p>
+        <Brand size="sm" />
         <p className="truncate text-xs text-slate-500">{user?.school_name ?? 'Your school'}</p>
       </div>
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-3">
@@ -278,7 +279,7 @@ export default function Layout() {
           >
             ☰
           </button>
-          <p className="flex-1 text-sm font-semibold text-slate-800 lg:hidden">Student Manager</p>
+          <span className="flex-1 text-center lg:hidden"><Brand size="sm" /></span>
           {/* P8-TOUR: relaunch the guided tour anytime. */}
           <button
             onClick={startGuidedTour}
