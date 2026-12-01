@@ -352,3 +352,27 @@ FIX (frontend only, 3 files): (1) AuthContext — login() now returns {needs2fa}
 - New shared `src/components/Brand.tsx` lockup: آسان in brand green + تعلیم in amber, Noto Nastaliq Urdu (Google Fonts, weights 400-700, display=swap; system Nastaliq fallbacks for Android/Windows). `.brand-urdu` in index.css sets line-height 2.1 — Nastaliq's tall ascenders/descenders must never clip in single-line headers.
 - Brand replaced everywhere user-facing: sidebar + mobile header (Layout), login/signup (Auth), teacher link, parent portal (both states), admissions form, maintenance screen, homepage navbar + new hero eyebrow (wordmark + small "ASAAN TALEEM" Roman caption), index.html (title, meta/OG/Twitter, loading fallback), manifest (name/short_name), llms.txt. Hero sub + how-it-works line reworded to drop the brand mid-sentence (an inline Nastaliq span would blow up the paragraph line box).
 - NOT changed in this push: Brevo sender display name ("Student Manager") — a Brevo dashboard setting, separate follow-up. Backend strings, repo/Vercel/Render names and the web address are unchanged apart from the new asaantaleem.vercel.app alias.
+
+## LOGO 1 APPLIED — KITAB + CAP (2026-11-30)
+
+User picked Logo 1 (open book + graduation cap) from the four options, after
+the green was changed to the site's original dark green (#14532d, brand-900).
+Icon files: frontend/public/icon-512.png + icon-192.png, resized from the
+1600x1600 recolored artwork. Binary files cannot go through snapshot pushes,
+so the icons were uploaded via the GitHub website (commit 9f19c7d,
+"Replace app icons with Asaan Taleem Logo 1 (book + cap)", MajiiWrites,
+verified byte-for-byte against the local files). Code in this push: Brand
+gains a `mark` prop rendering the icon beside the wordmark (navbar, sidebar,
+mobile header); favicon is now /icon-512.png (PNG); the loading fallback
+shows the icon; the manifest lists only the two PNG icons (the old icon.svg
+entry is dropped; icon.svg/favicon.svg/icons.svg remain in the repo unused).
+OG/Twitter images already pointed at /icon-512.png, so no code change was
+needed for share cards (platforms may cache the old image until their
+cache refreshes).
+Backend leftovers from the old names, renamed in this push too: the
+verification + reset-password email subjects/bodies said "School
+Management (Platform)" — now آسان تعلیم; the Brevo sender default and the
+SMTP fallback From name said "Student Manager" / "School Management" — now
+"Asaan Taleem" (Roman, header-safe); the 2FA issuer said "School
+Management" — now "Asaan Taleem" (label only; existing enrollments keep
+working). mail.test.ts sender expectation updated to match.

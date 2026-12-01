@@ -108,7 +108,7 @@ export default function HomePage() {
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex w-full max-w-6xl items-center gap-1.5 px-4 py-3 sm:gap-2 sm:px-6">
           <Link to="/" className="shrink-0 whitespace-nowrap transition-colors" aria-label="آسان تعلیم — home">
-            <Brand size="sm" className="sm:text-3xl" />
+            <Brand size="sm" className="sm:text-3xl" mark />
           </Link>
           <nav className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2" aria-label="Account">
             <Link

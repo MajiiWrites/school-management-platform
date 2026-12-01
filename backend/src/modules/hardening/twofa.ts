@@ -21,7 +21,7 @@ import { encryptPhone, decryptPhone } from '../../lib/crypto';
 import { signAccessToken, signRefreshToken, signTemp2faToken, verifyTemp2faToken } from '../../lib/tokens';
 import type { Db } from '../../lib/db';
 
-const ISSUER = 'School Management';
+const ISSUER = 'Asaan Taleem';
 const PENDING_TTL_MS = 10 * 60 * 1000;
 
 /** userId -> { secret, expiresAt }. Process-local; single-instance only. */

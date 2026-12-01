@@ -75,11 +75,11 @@ export const config: AppConfig = {
   smtpPort: Number(process.env.SMTP_PORT ?? 587),
   smtpUser: process.env.SMTP_USER,
   smtpPass: process.env.SMTP_PASS,
-  mailFrom: process.env.MAIL_FROM ?? 'School Management <no-reply@school.local>',
+  mailFrom: process.env.MAIL_FROM ?? 'Asaan Taleem <no-reply@school.local>',
   brevoApiKey: process.env.BREVO_API_KEY,
   // Default sender is the Brevo-verified sender for this platform
   // (verified by an email click in the Brevo dashboard); override via env.
   brevoSenderEmail: process.env.BREVO_SENDER_EMAIL ?? 'majidalioffical0@gmail.com',
-  brevoSenderName: process.env.BREVO_SENDER_NAME ?? 'Student Manager',
+  brevoSenderName: process.env.BREVO_SENDER_NAME ?? 'Asaan Taleem',
   bcryptRounds: 12,
 };

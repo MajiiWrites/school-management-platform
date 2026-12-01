@@ -177,15 +177,15 @@ export async function sendMailOnce(opts: { to: string; subject: string; text: st
 export function verificationEmailBody(schoolName: string, token: string): { subject: string; text: string } {
   const link = `${config.frontendUrl}/verify-email?token=${token}`;
   return {
-    subject: `Verify your email — ${schoolName} (School Management)`,
-    text: `Welcome to School Management Platform!\n\nPlease verify your email for ${schoolName} by opening this link:\n${link}\n\nThe link expires in 24 hours.\n\nIf you did not create this account, please ignore this email.`,
+    subject: `Verify your email — ${schoolName} (آسان تعلیم)`,
+    text: `Welcome to آسان تعلیم!\n\nPlease verify your email for ${schoolName} by opening this link:\n${link}\n\nThe link expires in 24 hours.\n\nIf you did not create this account, please ignore this email.`,
   };
 }
 
 export function resetPasswordEmailBody(schoolName: string, token: string): { subject: string; text: string } {
   const link = `${config.frontendUrl}/reset-password?token=${token}`;
   return {
-    subject: `Reset your password — ${schoolName} (School Management)`,
+    subject: `Reset your password — ${schoolName} (آسان تعلیم)`,
     text: `You asked to reset your password for ${schoolName}.\n\nOpen this link to set a new password:\n${link}\n\nThe link expires in 1 hour. If you did not ask for this, please ignore this email.`,
   };
 }

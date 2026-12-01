@@ -60,7 +60,7 @@ describe('sendMail via Brevo (HTTPS transport)', () => {
     expect((init.headers as Record<string, string>)['content-type']).toBe('application/json');
     expect(init.signal).toBeInstanceOf(AbortSignal);
     const body = JSON.parse(init.body as string) as Record<string, unknown>;
-    expect(body.sender).toEqual({ name: 'Student Manager', email: 'majidalioffical0@gmail.com' });
+    expect(body.sender).toEqual({ name: 'Asaan Taleem', email: 'majidalioffical0@gmail.com' });
     expect(body.to).toEqual([{ email: 'a@b.pk' }]);
     expect(body.subject).toBe('s');
     expect(body.textContent).toBe('t');
