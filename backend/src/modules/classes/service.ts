@@ -225,14 +225,20 @@ export async function updateClass(db: Db, schoolId: string, id: string, patch: P
   return updated;
 }
 
-/** Soft delete (6A): sets deleted_at + recycle-bin snapshot. Blocked while students exist. */
-export async function deleteClass(db: Db, schoolId: string, id: string, actorId?: string): Promise<void> {
+/** Soft delete (6A): sets deleted_at + recycle-bin snapshot. Deleting a
+ * class also moves its students to the Recycle Bin (each with its own
+ * snapshot, so every student is individually restorable within 30 days)
+ * — a class with students is deletable, never blocked (2026-12-03). */
+export async function deleteClass(db: Db, schoolId: string, id: string, actorId?: string): Promise<{ students_moved: number }> {
   const existing = await db.class.findFirst({ where: { id, schoolId: schoolId, deletedAt: null } });
   if (!existing) throw ApiError.notFound('Class not found');
-  const students = await db.student.count({ where: { classId: id, schoolId: schoolId, deletedAt: null } });
-  if (students > 0) throw ApiError.conflict('Cannot delete a class that has students. Move or remove the students first.');
+  const students = await db.student.findMany({ where: { classId: id, schoolId: schoolId, deletedAt: null }, select: { id: true } });
+  for (const s of students) {
+    await softDeleteEntity(db, { schoolId, entity: 'student', entityId: s.id, deletedBy: actorId ?? null });
+  }
   await softDeleteEntity(db, { schoolId, entity: 'class', entityId: id, deletedBy: actorId ?? null });
-  await writeAudit(db, { schoolId, actorId: actorId ?? null, actorType: 'user', action: 'class.delete', entity: 'class', entityId: id, details: { name: existing.name, section: existing.section, soft_deleted: true } });
+  await writeAudit(db, { schoolId, actorId: actorId ?? null, actorType: 'user', action: 'class.delete', entity: 'class', entityId: id, details: { name: existing.name, section: existing.section, soft_deleted: true, students_moved: students.length } });
+  return { students_moved: students.length };
 }
 
 /** Validate an attendance link code: digits only, at least 4 digits, no

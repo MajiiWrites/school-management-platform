@@ -8,6 +8,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import CustomMessages from '../components/CustomMessages';
 import TemplateManager from '../components/TemplateManager';
 import WhatsAppSendPanel, { type WhatsAppLinkItem } from '../components/WhatsAppSendPanel';
+import SmsSendPanel, { type SmsLinkItem } from '../components/SmsSendPanel';
 
 function errText(e: unknown): string {
   return e instanceof ApiClientError ? e.message : 'Could not load messages. Please check your connection and try again.';
@@ -27,11 +28,19 @@ type LogItemWithChannel = MessageLogItem & {
 };
 
 function deliveryLabel(d: NonNullable<LogItemWithChannel['delivery']>): string {
-  if (d.status === 'opened') return 'Opened in WhatsApp — delivery not confirmed';
-  if (d.status === 'pending') return 'Waiting in WhatsApp';
+  if (d.status === 'opened') {
+    if (d.provider === 'sms') return 'Opened in Messages — delivery not confirmed';
+    if (d.provider === 'email') return 'Opened by email — delivery not confirmed';
+    return 'Opened in WhatsApp — delivery not confirmed';
+  }
+  if (d.status === 'pending') {
+    if (d.provider === 'sms') return 'Waiting to open in Messages';
+    return 'Waiting in WhatsApp';
+  }
   if (d.status === 'sent') {
     if (d.provider === 'email') return 'Sent by email';
     if (d.provider === 'whatsapp') return 'Opened in WhatsApp';
+    if (d.provider === 'sms') return 'Opened in Messages';
     return 'Sent by SMS';
   }
   if (d.status === 'failed') return 'Delivery failed';
@@ -59,8 +68,10 @@ export default function MessagesPage() {
   const [logClass, setLogClass] = useState('');
   const [pendingApprove, setPendingApprove] = useState<PendingGroup | null>(null);
   const [pendingWhatsApp, setPendingWhatsApp] = useState<PendingGroup | null>(null);
+  const [pendingSms, setPendingSms] = useState<PendingGroup | null>(null);
   const [pendingRetry, setPendingRetry] = useState<MessageLogItem | null>(null);
   const [waLinks, setWaLinks] = useState<WhatsAppLinkItem[] | null>(null);
+  const [smsLinks, setSmsLinks] = useState<SmsLinkItem[] | null>(null);
   const [emailFor, setEmailFor] = useState<{ id: string; to: string } | null>(null);
   const { push, view } = useToast();
 
@@ -156,6 +167,39 @@ export default function MessagesPage() {
     }
   };
 
+  // Messaging Center: ONE TAP — approve the held drafts AND get sms:
+  // links. Tapping a link opens the phone's Messages app with the number
+  // and text pre-filled; one tap on Send there sends it from the SIM.
+  const approveSms = async (g: PendingGroup) => {
+    try {
+      const res = await api<{ approved: number; cancelled: number; links: SmsLinkItem[]; skipped: Array<{ queueId: string; reason: string }> }>('/messages/sms-links', {
+        method: 'POST',
+        body: { group_id: g.group_id },
+      });
+      setSmsLinks(res.links ?? []);
+      if (res.cancelled > 0) {
+        push('error', `${res.cancelled} message(s) were for a non-school day and were cancelled.`);
+      }
+      push('success', `${res.approved} message(s) approved — tap each SMS link below to send from your Messages app.`);
+      load();
+    } catch (e) {
+      push('error', errText(e));
+    }
+  };
+
+  const smsRow = async (m: MessageLogItem) => {
+    try {
+      const res = await api<{ links: SmsLinkItem[] }>('/messages/sms-links', {
+        method: 'POST',
+        body: { queue_ids: [m.id] },
+      });
+      setSmsLinks(res.links ?? []);
+      push('success', 'SMS link ready below — tap it to send from your Messages app.');
+    } catch (e) {
+      push('error', errText(e));
+    }
+  };
+
   const sendEmail = async (id: string, to: string) => {
     try {
       const res = await api<{ sent: boolean; error?: string }>(`/messages/queue/${id}/send-email`, {
@@ -242,13 +286,18 @@ export default function MessagesPage() {
         {/* Messaging Center: the companion app is legacy — WhatsApp is now
             the default. The device/SIM path stays for schools already set up. */}
         <p className="mt-2 text-xs text-slate-500">
-          Companion app (legacy): the Android app is no longer needed — WhatsApp is now the default way to
-          send. Schools with a linked device can keep using it for SMS.
+          Companion app (legacy): the Android app is no longer needed — WhatsApp and the SMS app (your
+          phone&apos;s Messages app, sending from your SIM) are now the default ways to send. Schools with
+          a linked device can keep using it for SMS.
         </p>
       </Card>
 
       {waLinks && (
         <WhatsAppSendPanel links={waLinks} onClose={() => setWaLinks(null)} />
+      )}
+
+      {smsLinks && (
+        <SmsSendPanel links={smsLinks} onClose={() => setSmsLinks(null)} />
       )}
 
       <Tabs
@@ -275,7 +324,7 @@ export default function MessagesPage() {
             />
           ) : (
             pending.map((g) => (
-              <PendingGroupCard key={g.group_id ?? `${g.class}-${g.date}`} group={g} onApprove={() => setPendingApprove(g)} onApproveWhatsApp={() => setPendingWhatsApp(g)} onEditBody={editBody} />
+              <PendingGroupCard key={g.group_id ?? `${g.class}-${g.date}`} group={g} onApprove={() => setPendingApprove(g)} onApproveWhatsApp={() => setPendingWhatsApp(g)} onApproveSms={() => setPendingSms(g)} onEditBody={editBody} />
             ))
           )}
         </>
@@ -359,6 +408,9 @@ export default function MessagesPage() {
                           {m.status === 'queued' && approved && (
                             <Button variant="secondary" onClick={() => void whatsappRow(m)}>WhatsApp</Button>
                           )}
+                          {m.status === 'queued' && approved && (
+                            <Button variant="secondary" onClick={() => void smsRow(m)}>SMS</Button>
+                          )}
                           {(m.status === 'queued' || m.status === 'failed') && (
                             <Button variant="secondary" onClick={() => setEmailFor({ id: m.id, to: '' })}>Email</Button>
                           )}
@@ -429,6 +481,23 @@ export default function MessagesPage() {
         onCancel={() => setPendingWhatsApp(null)}
       />
       <ConfirmDialog
+        open={pendingSms !== null}
+        title="Approve & send via SMS app?"
+        message={
+          pendingSms
+            ? `Are you sure? This will approve ${pendingSms.messages.length} message(s) for Class ${pendingSms.class} (${pendingSms.date}) and show an SMS link for each parent — tap a link, your phone's Messages app opens with the number and message ready, and you send it there from your SIM. No companion app needed.`
+            : ''
+        }
+        confirmLabel={`Approve & SMS ${pendingSms?.messages.length ?? 0}`}
+        tone="primary"
+        onConfirm={() => {
+          const g = pendingSms;
+          setPendingSms(null);
+          if (g) void approveSms(g);
+        }}
+        onCancel={() => setPendingSms(null)}
+      />
+      <ConfirmDialog
         open={pendingRetry !== null}
         title="Retry this message?"
         message={
@@ -454,11 +523,13 @@ function PendingGroupCard({
   group,
   onApprove,
   onApproveWhatsApp,
+  onApproveSms,
   onEditBody,
 }: {
   group: PendingGroup;
   onApprove: () => void;
   onApproveWhatsApp: () => void;
+  onApproveSms: () => void;
   onEditBody: (id: string, body: string) => void;
 }) {
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -478,6 +549,7 @@ function PendingGroupCard({
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={onApproveWhatsApp}>Approve & WhatsApp ({group.messages.length})</Button>
+          <Button variant="secondary" onClick={onApproveSms}>Approve & SMS ({group.messages.length})</Button>
           <Button onClick={onApprove}>Approve & send all ({group.messages.length})</Button>
         </div>
       </div>

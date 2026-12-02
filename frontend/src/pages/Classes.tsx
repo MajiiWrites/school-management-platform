@@ -5,7 +5,7 @@ import { api, ApiClientError, isAbortError } from '../lib/api';
 import { LIVE_SEARCH_DEBOUNCE_MS } from '../lib/search';
 import { useDebouncedValue } from '../lib/useDebouncedValue';
 import LiveSearchInput, { HighlightedText } from '../components/LiveSearchInput';
-import type { ClassItem, PageResult, Student } from '../lib/types';
+import type { ClassItem, PageResult, StaffItem, Student } from '../lib/types';
 import { displayClass } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Modal, Spinner, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -56,8 +56,9 @@ export default function ClassesPage() {
 
   const remove = async (c: ClassItem) => {
     try {
-      await api(`/classes/${c.id}`, { method: 'DELETE' });
-      push('success', 'Class moved to the Recycle Bin.');
+      const res = await api<{ students_moved?: number }>(`/classes/${c.id}`, { method: 'DELETE' });
+      const moved = res.students_moved ?? 0;
+      push('success', moved > 0 ? `Class moved to the Recycle Bin, along with ${moved} student(s) — all restorable within 30 days.` : 'Class moved to the Recycle Bin.');
       load();
     } catch (e) {
       push('error', errText(e));
@@ -130,7 +131,7 @@ export default function ClassesPage() {
         title="Delete this class?"
         message={
           pendingDelete
-            ? `Are you sure? This will move Class ${displayClass(pendingDelete)} to the Recycle Bin. You can restore it within 30 days. Deleting is blocked while the class still has students.`
+            ? `Are you sure? This will move Class ${displayClass(pendingDelete)}${(pendingDelete.student_count ?? 0) > 0 ? ` and its ${pendingDelete.student_count} student(s)` : ''} to the Recycle Bin. You can restore ${ (pendingDelete.student_count ?? 0) > 0 ? 'them' : 'it' } within 30 days.`
             : ''
         }
         confirmLabel="Delete class"
@@ -469,6 +470,34 @@ function ClassForm({
   // up empty. Pre-fill from the masked value; it is sent back only if the
   // admin actually changes it to a real number.
   const [teacherPhone, setTeacherPhone] = useState(initial?.teacher_phone_masked ?? initial?.teacher_phone ?? '');
+  // Teachers dropdown (2026-12-03): pick a teacher added in the Teachers
+  // section instead of retyping the name — selecting one fills the name
+  // and phone below (still editable afterwards).
+  const [teachers, setTeachers] = useState<StaffItem[]>([]);
+  const [teacherSelect, setTeacherSelect] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    api<{ items: StaffItem[] }>('/staff?role=teacher&limit=100')
+      .then((res) => {
+        if (cancelled) return;
+        const list = res.items ?? [];
+        setTeachers(list);
+        if (initial?.teacher_name) {
+          const match = list.find((t) => t.name === initial.teacher_name);
+          if (match) setTeacherSelect(match.id);
+        }
+      })
+      .catch(() => { /* dropdown is a shortcut — the typed fields still work */ });
+    return () => { cancelled = true; };
+  }, []);
+  const pickTeacher = (id: string) => {
+    setTeacherSelect(id);
+    if (!id) return;
+    const t = teachers.find((x) => x.id === id);
+    if (!t) return;
+    setTeacherName(t.name);
+    setTeacherPhone(t.phone ?? t.phone_masked ?? '');
+  };
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -515,6 +544,19 @@ function ClassForm({
             <input className={inputCls} value={section} onChange={(e) => setSection(e.target.value)} placeholder="e.g. A — leave blank if none" autoComplete="off" />
           </Field>
         </div>
+        <Field label="Teacher — pick from Teachers">
+          <select className={inputCls} value={teacherSelect} onChange={(e) => pickTeacher(e.target.value)} autoComplete="off">
+            <option value="">— Select a teacher —</option>
+            {teachers.map((t) => (
+              <option key={t.id} value={t.id}>{t.name}{t.subjects.length > 0 ? ` (${t.subjects.join(', ')})` : ''}</option>
+            ))}
+          </select>
+          {teachers.length === 0 && (
+            <p className="mt-1 text-xs text-slate-500">
+              No teachers added yet — <Link className="font-medium text-brand-700 hover:underline" to="/teachers">add them in Teachers</Link>, then pick one here instead of typing the name.
+            </p>
+          )}
+        </Field>
         <Field label="Teacher name">
           <input className={inputCls} required value={teacherName} onChange={(e) => setTeacherName(e.target.value)} placeholder="e.g. Ms. Shazia Parveen" autoComplete="off" />
         </Field>

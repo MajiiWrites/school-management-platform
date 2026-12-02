@@ -1,5 +1,10 @@
 // Staff & payroll routes (6C-1).
 import { Router } from 'express';
+import multer from 'multer';
+import { randomUUID } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { z } from 'zod';
 import { getDb } from '../../lib/db';
 import { parseBody, uuidSchema, dateSchema, monthSchema } from '../../lib/validate';
@@ -10,6 +15,8 @@ import { requireAdminOrClerk } from '../../middleware/rbac';
 import { requireQueueable } from '../../middleware/permissions';
 import { queueIfClerk } from '../hardening/queueGate';
 import * as service from './service';
+import { parseTeacherListText } from './photo';
+import { runOcr, OcrUnavailableError } from '../ocr/ocr-engine';
 
 export const staffRouter = Router();
 staffRouter.use(authenticate, requireSchool);
@@ -22,7 +29,60 @@ const staffBody = z.object({
   joining_date: dateSchema.optional().nullable(),
   subjects: z.array(z.string()).optional(),
   salary_monthly: z.number().int().min(0).optional().nullable(),
+  cnic: z.string().optional().nullable(),
 });
+
+// --- Teacher photo parse -------------------------------------------------------
+// POST /staff/photo-parse (admin): a photo of a teacher list -> parsed rows
+// for review. NOTHING is created here — the Teachers page shows the rows
+// for editing and the admin confirms, creating one staff row (role
+// 'teacher') per row. Mirrors the OCR upload limits (10 MB, images only).
+const photoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) cb(null, true);
+    else cb(new Error(`Unsupported file type "${file.mimetype}". Upload a JPG, PNG or WebP photo of the teacher list.`));
+  },
+});
+
+staffRouter.post(
+  '/staff/photo-parse',
+  requireAdminOrClerk,
+  // Multer errors (size/type) bypass asyncHandler — catch them here so a
+  // bad upload is a 400 with a readable message, not a 500.
+  (req, res, next) => {
+    photoUpload.single('image')(req, res, (err: unknown) => {
+      if (err) {
+        res.status(400).json({ ok: false, error: { code: 'VALIDATION', message: err instanceof Error ? err.message : 'Upload failed.' } });
+        return;
+      }
+      next();
+    });
+  },
+  asyncHandler(async (req, res) => {
+    const file = (req as any).file as Express.Multer.File | undefined;
+    if (!file) {
+      res.status(400).json({ ok: false, error: { code: 'VALIDATION', message: 'No image uploaded.' } });
+      return;
+    }
+    const tmpPath = join(tmpdir(), `teacher-list-${randomUUID()}.png`);
+    try {
+      await fs.writeFile(tmpPath, file.buffer);
+      const result = await runOcr(tmpPath, { langs: 'eng' });
+      const rows = parseTeacherListText(result.raw_text ?? '');
+      res.json({ ok: true, data: { rows, lines: (result.raw_text ?? '').split(/\r?\n/).filter(Boolean).length } });
+    } catch (err) {
+      if (err instanceof OcrUnavailableError) {
+        res.status(503).json({ ok: false, error: { code: 'OCR_UNAVAILABLE', message: err.message } });
+        return;
+      }
+      throw err;
+    } finally {
+      await fs.unlink(tmpPath).catch(() => undefined);
+    }
+  }),
+);
 
 // --- Staff -------------------------------------------------------------------
 staffRouter.get(

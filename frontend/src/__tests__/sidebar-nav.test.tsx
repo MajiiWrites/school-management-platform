@@ -10,6 +10,7 @@ const MAIN_FOR_ADMIN = [
   '/dashboard',
   '/classes',
   '/students',
+  '/teachers',
   '/fees',
   '/messages',
   '/results',
@@ -38,7 +39,7 @@ const NOT_IN_SIDEBAR_FOR_ADMIN = [
 ];
 
 describe('sidebar main options', () => {
-  it('shows only the nine main options for a school admin', () => {
+  it('shows only the ten main options for a school admin', () => {
     const main = navForRole('admin')
       .filter((n) => n.main)
       .map((n) => n.to);

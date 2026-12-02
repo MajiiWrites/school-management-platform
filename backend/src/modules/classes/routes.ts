@@ -75,8 +75,8 @@ classesRouter.delete(
   asyncHandler(async (req, res) => {
     const id = parseBody(z.object({ id: uuidSchema }), req.params).id;
     if (await queueIfClerk(req, res, { actionType: 'delete', entity: 'class', entityId: id, payload: { id } })) return;
-    await service.deleteClass(getDb(), schoolIdOf(req), id, req.user!.sub);
-    res.json({ ok: true, data: { message: 'Class deleted (moved to recycle bin — restorable for 30 days)' } });
+    const result = await service.deleteClass(getDb(), schoolIdOf(req), id, req.user!.sub);
+    res.json({ ok: true, data: { message: 'Class deleted (moved to recycle bin — restorable for 30 days)', students_moved: result.students_moved } });
   }),
 );
 

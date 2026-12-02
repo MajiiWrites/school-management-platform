@@ -43,7 +43,9 @@ import {
   getPendingApproval,
   getSenderSettings,
   getSmsStatus,
+  prepareSmsLinks,
   prepareWhatsAppLinks,
+  recordSmsOpened,
   recordWhatsAppOpened,
   reportDelivery,
   retryFailed,
@@ -292,7 +294,20 @@ export function createMessagingRouter(deps: MessagingRouterDeps): express.Router
         groupId: group_id,
         queueIds: queue_ids,
       });
-      ok(res, result);
+      // Serialize to the snake_case shape the frontend panel uses — the
+      // service returns camelCase, and without this mapping the panel's
+      // wa_url is undefined (the link never opens).
+      ok(res, {
+        ...result,
+        links: result.links.map((l) => ({
+          queue_id: l.queueId,
+          student: l.studentName,
+          parent_phone_masked: l.parentPhoneMasked,
+          parent_phone: l.parentPhone ?? null,
+          body: l.body,
+          wa_url: l.waUrl,
+        })),
+      });
     }),
   );
 
@@ -303,6 +318,68 @@ export function createMessagingRouter(deps: MessagingRouterDeps): express.Router
     wrap(async (req, res) => {
       const schoolId = requireSchool(req);
       const updated = await recordWhatsAppOpened(serviceDeps, {
+        schoolId,
+        queueId: param(req, 'id'),
+        openedBy: req.user?.sub ?? 'unknown',
+      });
+      ok(res, { queue: updated });
+    }),
+  );
+
+  /* ------------- Messaging Center: SMS app (sms: links) ------------- */
+  /* Same one-tap shape as WhatsApp, for the phone's own Messages app:
+   * approve + sms: links; tapping a link opens Messages with the number
+   * and text pre-filled, and one tap on Send there sends it from the
+   * phone's own SIM. Opening is recorded as 'opened', never 'delivered'. */
+
+  router.post(
+    '/messages/sms-links',
+    deps.requireAuth,
+    deps.requireAdmin,
+    wrap(async (req, res) => {
+      const schoolId = requireSchool(req);
+      const { dedupe_keys, group_id, queue_ids } = req.body as {
+        dedupe_keys?: string[];
+        group_id?: string;
+        queue_ids?: string[];
+      };
+      if (
+        (!Array.isArray(dedupe_keys) || dedupe_keys.length === 0) && typeof group_id !== 'string' && (!Array.isArray(queue_ids) || queue_ids.length === 0)
+      ) {
+        throw Object.assign(new Error('Provide dedupe_keys[] or group_id or queue_ids[]'), {
+          code: 'VALIDATION',
+        });
+      }
+      const result = await prepareSmsLinks(serviceDeps, {
+        schoolId,
+        approvedBy: req.user?.sub ?? 'unknown',
+        dedupeKeys: dedupe_keys,
+        groupId: group_id,
+        queueIds: queue_ids,
+      });
+      // Snake_case, like the WhatsApp route above — the frontend panel
+      // reads sms_url, and the service returns camelCase.
+      ok(res, {
+        ...result,
+        links: result.links.map((l) => ({
+          queue_id: l.queueId,
+          student: l.studentName,
+          parent_phone_masked: l.parentPhoneMasked,
+          parent_phone: l.parentPhone ?? null,
+          body: l.body,
+          sms_url: l.smsUrl,
+        })),
+      });
+    }),
+  );
+
+  router.post(
+    '/messages/queue/:id/sms-opened',
+    deps.requireAuth,
+    deps.requireAdmin,
+    wrap(async (req, res) => {
+      const schoolId = requireSchool(req);
+      const updated = await recordSmsOpened(serviceDeps, {
         schoolId,
         queueId: param(req, 'id'),
         openedBy: req.user?.sub ?? 'unknown',

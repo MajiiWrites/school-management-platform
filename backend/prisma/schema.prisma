@@ -835,6 +835,8 @@ model Staff {
   phoneEnc      String?
   phoneHash     String?
   email         String?
+  cnicEnc       String?
+  cnicHash      String?
   joiningDate   DateTime? @db.Date
   subjects      Json      @default("[]") @db.JsonB
   salaryMonthly Int?

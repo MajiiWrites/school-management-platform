@@ -26,6 +26,9 @@ const NAV: { to: string; labelKey: string; icon: string; roles: Role[]; collegeO
   { to: '/dashboard', labelKey: 'dashboard', icon: '▦', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
   { to: '/classes', labelKey: 'classes', icon: '▤', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
   { to: '/students', labelKey: 'students', icon: '👥', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
+  // Teachers section (2026-12-03): staff with role 'teacher' — picked
+  // from a dropdown when setting a class, instead of retyping names.
+  { to: '/teachers', labelKey: 'teachers', icon: '🧑‍🏫', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
   { to: '/parents', labelKey: 'parents', icon: '☎', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
   // Gaps Top 3 (2026-11-20): admissions pipeline + homework diary (both orgs).
   { to: '/admissions', labelKey: 'admissions', icon: '📋', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
@@ -114,8 +117,8 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col">
       <div className="border-b border-slate-200 px-4 py-4">
-        <Brand size="sm" mark />
-        <p className="truncate text-xs text-slate-500">{user?.school_name ?? 'Your school'}</p>
+        <Brand size="sm" mark to="/dashboard" />
+        <p className="truncate text-sm font-bold text-slate-700">{user?.school_name ?? 'Your school'}</p>
       </div>
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-3">
         {mainNav.map((n) => (
@@ -238,7 +241,7 @@ export default function Layout() {
           >
             ☰
           </button>
-          <span className="flex-1 text-center lg:hidden"><Brand size="sm" mark /></span>
+          <span className="flex-1 text-center lg:hidden"><Brand size="sm" mark to="/dashboard" /></span>
           {/* P8-TOUR: relaunch the guided tour anytime. */}
           <button
             onClick={startGuidedTour}

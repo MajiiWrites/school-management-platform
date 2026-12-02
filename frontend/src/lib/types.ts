@@ -772,7 +772,12 @@ export interface StaffItem {
   name: string;
   role: 'teacher' | 'staff';
   phone_masked: string | null;
+  /** Full E.164 number (school staff only) — used to pre-fill class forms. */
+  phone?: string | null;
   email: string | null;
+  /** Full dashed CNIC (school staff only). */
+  cnic?: string | null;
+  cnic_masked?: string | null;
   joining_date: string | null;
   subjects: string[];
   salary_monthly: number | null;

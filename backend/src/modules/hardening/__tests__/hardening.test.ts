@@ -374,13 +374,16 @@ describe('recycle bin', () => {
     await expect(recycleBin.restoreDeletedRecord(db, SCHOOL, bin.items[0].id, admin.id)).rejects.toMatchObject({ code: 'CONFLICT' });
   });
 
-  it('class delete is soft too, and still blocked while students exist', async () => {
+  it('class delete is soft too, and moves its students to the Recycle Bin', async () => {
     await studentsSvc.createStudent(db, SCHOOL, klass.id, { name: 'Kid', roll_no: 1 }, admin.id);
-    await expect(classesSvc.deleteClass(db, SCHOOL, klass.id, admin.id)).rejects.toMatchObject({ code: 'CONFLICT' });
-    const empty = db.class.create({ data: { schoolId: SCHOOL, name: '6', section: 'B', teacherName: 'T' } });
-    await classesSvc.deleteClass(db, SCHOOL, empty.id, admin.id);
-    expect(await classesSvc.listClasses(db, SCHOOL)).toHaveLength(1); // only 5-A remains
+    const result = await classesSvc.deleteClass(db, SCHOOL, klass.id, admin.id);
+    expect(result.students_moved).toBe(1);
+    expect(await classesSvc.listClasses(db, SCHOOL)).toHaveLength(0);
     expect(db.deletedRecord.count({ where: { entity: 'class' } })).toBe(1);
+    expect(db.deletedRecord.count({ where: { entity: 'student' } })).toBe(1);
+    // Empty classes delete the same way, with zero students moved.
+    const empty = db.class.create({ data: { schoolId: SCHOOL, name: '6', section: 'B', teacherName: 'T' } });
+    await expect(classesSvc.deleteClass(db, SCHOOL, empty.id, admin.id)).resolves.toMatchObject({ students_moved: 0 });
   });
 });
 

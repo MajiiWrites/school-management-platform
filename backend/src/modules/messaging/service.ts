@@ -46,6 +46,7 @@ import {
 } from './store';
 import { sendMailOnce } from '../../lib/mail';
 import { waLink } from './whatsapp';
+import { smsLink } from './sms';
 
 export interface PhoneCrypto {
   encrypt(e164: string): string;
@@ -626,18 +627,22 @@ export async function getDeviceQueue(
   await store.touchDevice(input.deviceId);
 
   const rows = await store.listDueApproved(input.schoolId, input.limit ?? 10);
-  // Messaging Center: a row handed to WhatsApp (or email) must never also
-  // go out over the SIM — one channel per message. Rows with a WhatsApp
-  // delivery record are excluded here even though they are still 'queued'.
+  // Messaging Center: a row handed to another channel (WhatsApp, email,
+  // or the SMS app) must never also go out over the SIM — one channel
+  // per message. Rows with a delivery record from any of those channels
+  // are excluded here even though they are still 'queued'. SIM/gateway
+  // deliveries are the device's own records and never exclude a row.
   const deliveries = rows.length
     ? await store.listDeliveriesForQueueIds(rows.map((r) => r.id), input.schoolId)
     : [];
-  const waIds = new Set(
-    deliveries.filter((d) => d.provider === 'whatsapp').map((d) => d.queueId),
+  const handedOffIds = new Set(
+    deliveries
+      .filter((d) => d.provider === 'whatsapp' || d.provider === 'email' || d.provider === 'sms')
+      .map((d) => d.queueId),
   );
   const out: Array<{ queueId: string; to: string; body: string; type: string }> = [];
   for (const row of rows) {
-    if (waIds.has(row.id)) continue;
+    if (handedOffIds.has(row.id)) continue;
     let to: string | null = null;
     try {
       to = normalizePK(decryptWith(row.parentPhoneEnc, cryptoImpl));
@@ -866,15 +871,60 @@ export interface PrepareWhatsAppResult {
   skipped: WhatsAppLinkSkip[];
 }
 
+/** SMS-app link: same shape as a WhatsApp link, with an sms: URL. */
+export interface SmsLink {
+  queueId: string;
+  studentId: string | null;
+  studentName: string | null;
+  parentPhoneMasked: string;
+  parentPhone?: string | null;
+  body: string;
+  smsUrl: string;
+}
+
+export interface SmsLinkSkip {
+  queueId: string;
+  studentName: string | null;
+  reason: 'invalid_phone';
+}
+
+export interface PrepareSmsResult {
+  approved: number;
+  cancelled: number;
+  alreadyApproved: number;
+  links: SmsLink[];
+  skipped: SmsLinkSkip[];
+}
+
+/** Internal shared shape for the WhatsApp/SMS channel-link builders. */
+interface ChannelLink {
+  queueId: string;
+  studentId: string | null;
+  studentName: string | null;
+  parentPhoneMasked: string;
+  parentPhone?: string | null;
+  body: string;
+  url: string;
+}
+
+interface PrepareChannelResult {
+  approved: number;
+  cancelled: number;
+  alreadyApproved: number;
+  links: ChannelLink[];
+  skipped: WhatsAppLinkSkip[];
+}
+
 /**
- * Approve held drafts AND return wa.me links for them in one tap (the
- * "Approve & WhatsApp" action). Already-approved rows passed by queue id
- * just get links — but a still-held row passed by id is rejected: approval
- * must go through the pending-review UI, never silently from the log.
- * Every linked row gets a pending WhatsApp delivery row first, so the SIM
- * device can never pick it up afterwards (see getDeviceQueue).
+ * Shared approve + click-to-send link builder for the WhatsApp and SMS-app
+ * channels. Approve held drafts AND return links for them in one tap.
+ * Already-approved rows passed by queue id just get links — but a
+ * still-held row passed by id is rejected: approval must go through the
+ * pending-review UI, never silently from the log. Every linked row gets
+ * a pending delivery row for its channel first, so the SIM device can
+ * never pick it up afterwards (see getDeviceQueue).
  */
-export async function prepareWhatsAppLinks(
+async function prepareChannelLinks(
   deps: ServiceDeps,
   input: {
     schoolId: string;
@@ -883,7 +933,8 @@ export async function prepareWhatsAppLinks(
     groupId?: string;
     queueIds?: string[];
   },
-): Promise<PrepareWhatsAppResult> {
+  channel: 'whatsapp' | 'sms',
+): Promise<PrepareChannelResult> {
   const { store } = deps;
   const cryptoImpl = deps.crypto ?? defaultCrypto;
   const now = deps.now ?? (() => new Date());
@@ -904,7 +955,7 @@ export async function prepareWhatsAppLinks(
         throw Object.assign(new Error('Message not found'), { code: 'NOT_FOUND' });
       }
       if (row.status !== 'queued') {
-        throw Object.assign(new Error('Only queued messages can be sent via WhatsApp'), {
+        throw Object.assign(new Error(`Only queued messages can be sent via ${channel === 'whatsapp' ? 'WhatsApp' : 'the SMS app'}`), {
           code: 'VALIDATION',
         });
       }
@@ -966,11 +1017,11 @@ export async function prepareWhatsAppLinks(
       action: 'message.approve',
       entity: 'message_queue',
       entityId: null,
-      details: { approved, channel: 'whatsapp', dedupeKeys: toLink.map((r) => r.dedupeKey) },
+      details: { approved, channel, dedupeKeys: toLink.map((r) => r.dedupeKey) },
     });
   }
 
-  // Attach the WhatsApp channel + build the links (names for display).
+  // Attach the channel + build the links (names for display).
   const studentIds = [...new Set(toLink.map((r) => r.studentId).filter(Boolean))] as string[];
   const students = studentIds.length
     ? await store.getStudentsByIds(studentIds, input.schoolId)
@@ -980,16 +1031,16 @@ export async function prepareWhatsAppLinks(
     toLink.map((r) => r.id),
     input.schoolId,
   );
-  const hasWaDelivery = new Set(
-    existingDeliveries.filter((d) => d.provider === 'whatsapp').map((d) => d.queueId),
+  const hasChannelDelivery = new Set(
+    existingDeliveries.filter((d) => d.provider === channel).map((d) => d.queueId),
   );
 
-  const links: WhatsAppLink[] = [];
+  const links: ChannelLink[] = [];
   const skipped: WhatsAppLinkSkip[] = [];
   for (const row of toLink) {
     const studentName = row.studentId ? studentNames.get(row.studentId) ?? null : null;
-    if (!hasWaDelivery.has(row.id)) {
-      await store.createDelivery({ queueId: row.id, provider: 'whatsapp', status: 'pending' });
+    if (!hasChannelDelivery.has(row.id)) {
+      await store.createDelivery({ queueId: row.id, provider: channel, status: 'pending' });
     }
     let e164: string | null = null;
     let masked = '+92 3XX XXXX???';
@@ -999,7 +1050,7 @@ export async function prepareWhatsAppLinks(
     } catch {
       e164 = null;
     }
-    const url = waLink(e164, row.body);
+    const url = channel === 'whatsapp' ? waLink(e164, row.body) : smsLink(e164, row.body);
     if (!url) {
       skipped.push({ queueId: row.id, studentName, reason: 'invalid_phone' });
       continue;
@@ -1011,7 +1062,7 @@ export async function prepareWhatsAppLinks(
       parentPhoneMasked: masked,
       parentPhone: e164,
       body: row.body,
-      waUrl: url,
+      url,
     });
   }
 
@@ -1019,17 +1070,82 @@ export async function prepareWhatsAppLinks(
 }
 
 /**
- * The admin opened a wa.me link (WhatsApp opened with the message
- * pre-filled). Recorded HONESTLY as delivery status 'opened' — the site
- * cannot confirm the admin then tapped send in WhatsApp, so it is never
- * recorded as delivered. The queue row moves to 'sent' (handed off) so it
- * leaves the SIM pickup list. Idempotent: opening the same link twice
- * records once.
+ * Approve held drafts AND return wa.me links for them in one tap (the
+ * "Approve & WhatsApp" action). See prepareChannelLinks for the shared
+ * rules; this wrapper only renames the link URL field.
  */
-export async function recordWhatsAppOpened(
+export async function prepareWhatsAppLinks(
+  deps: ServiceDeps,
+  input: {
+    schoolId: string;
+    approvedBy: string;
+    dedupeKeys?: string[];
+    groupId?: string;
+    queueIds?: string[];
+  },
+): Promise<PrepareWhatsAppResult> {
+  const res = await prepareChannelLinks(deps, input, 'whatsapp');
+  return {
+    ...res,
+    links: res.links.map((l) => ({
+      queueId: l.queueId,
+      studentId: l.studentId,
+      studentName: l.studentName,
+      parentPhoneMasked: l.parentPhoneMasked,
+      parentPhone: l.parentPhone,
+      body: l.body,
+      waUrl: l.url,
+    })),
+  };
+}
+
+/**
+ * Approve held drafts AND return sms: links for them in one tap (the
+ * "Approve & SMS" action). The admin taps a link, the phone's Messages
+ * app opens with the number and text pre-filled, and one tap on Send in
+ * the Messages app sends it from the phone's own SIM. See
+ * prepareChannelLinks for the shared rules; this wrapper only renames
+ * the link URL field.
+ */
+export async function prepareSmsLinks(
+  deps: ServiceDeps,
+  input: {
+    schoolId: string;
+    approvedBy: string;
+    dedupeKeys?: string[];
+    groupId?: string;
+    queueIds?: string[];
+  },
+): Promise<PrepareSmsResult> {
+  const res = await prepareChannelLinks(deps, input, 'sms');
+  return {
+    ...res,
+    links: res.links.map((l) => ({
+      queueId: l.queueId,
+      studentId: l.studentId,
+      studentName: l.studentName,
+      parentPhoneMasked: l.parentPhoneMasked,
+      parentPhone: l.parentPhone,
+      body: l.body,
+      smsUrl: l.url,
+    })),
+  };
+}
+
+/**
+ * The admin opened a click-to-send link (WhatsApp opened, or the phone's
+ * Messages app opened, with the message pre-filled). Recorded HONESTLY as
+ * delivery status 'opened' — the site cannot confirm the admin then
+ * tapped send in the other app, so it is never recorded as delivered.
+ * The queue row moves to 'sent' (handed off) so it leaves the SIM pickup
+ * list. Idempotent: opening the same link twice records once.
+ */
+async function recordChannelOpened(
   deps: ServiceDeps,
   input: { schoolId: string; queueId: string; openedBy: string },
+  channel: 'whatsapp' | 'sms',
 ): Promise<QueueRow> {
+  const channelLabel = channel === 'whatsapp' ? 'WhatsApp' : 'the SMS app';
   const { store } = deps;
   const now = deps.now ?? (() => new Date());
   const row = await store.getQueueById(input.queueId, input.schoolId);
@@ -1037,18 +1153,18 @@ export async function recordWhatsAppOpened(
     throw Object.assign(new Error('Message not found'), { code: 'NOT_FOUND' });
   }
   const deliveries = await store.listDeliveriesForQueueIds([row.id], input.schoolId);
-  const waOpened = deliveries.some((d) => d.provider === 'whatsapp' && d.status === 'opened');
-  if (waOpened) return row; // idempotent — already recorded
+  const channelOpened = deliveries.some((d) => d.provider === channel && d.status === 'opened');
+  if (channelOpened) return row; // idempotent — already recorded
   if (row.status === 'cancelled') {
     throw Object.assign(new Error('A cancelled message cannot be sent'), { code: 'VALIDATION' });
   }
-  if (row.status === 'sent' && !deliveries.some((d) => d.provider === 'whatsapp')) {
+  if (row.status === 'sent' && !deliveries.some((d) => d.provider === channel)) {
     throw Object.assign(new Error('This message was already sent through another channel'), {
       code: 'VALIDATION',
     });
   }
   if (row.status !== 'queued' && row.status !== 'failed' && row.status !== 'sent') {
-    throw Object.assign(new Error(`A ${row.status} message cannot be sent via WhatsApp`), {
+    throw Object.assign(new Error(`A ${row.status} message cannot be sent via ${channelLabel}`), {
       code: 'VALIDATION',
     });
   }
@@ -1060,19 +1176,35 @@ export async function recordWhatsAppOpened(
   }, input.schoolId);
   await store.createDelivery({
     queueId: row.id,
-    provider: 'whatsapp',
+    provider: channel,
     status: 'opened',
   });
   await store.createAuditLog({
     schoolId: input.schoolId,
     actorId: input.openedBy,
     actorType: 'user',
-    action: 'message.whatsapp_opened',
+    action: `message.${channel}_opened`,
     entity: 'message_queue',
     entityId: row.id,
     details: { dedupeKey: row.dedupeKey },
   });
   return updated;
+}
+
+/** Record that a wa.me link was opened — see recordChannelOpened. */
+export async function recordWhatsAppOpened(
+  deps: ServiceDeps,
+  input: { schoolId: string; queueId: string; openedBy: string },
+): Promise<QueueRow> {
+  return recordChannelOpened(deps, input, 'whatsapp');
+}
+
+/** Record that an sms: link was opened — see recordChannelOpened. */
+export async function recordSmsOpened(
+  deps: ServiceDeps,
+  input: { schoolId: string; queueId: string; openedBy: string },
+): Promise<QueueRow> {
+  return recordChannelOpened(deps, input, 'sms');
 }
 
 /* ------------------------- email channel --------------------------- */

@@ -207,10 +207,10 @@ export async function applyApproval(db: Db, schoolId: string, req: any, adminId:
     if (actionType === 'delete') {
       const id = (payload.id as string) ?? req.entityId;
       if (!id) throw ApiError.validation('payload.id is required for class.delete');
-      const students = await db.student.count({ where: { classId: id, schoolId, deletedAt: null } });
-      if (students > 0) throw ApiError.conflict('Cannot delete a class that has students. Move or remove the students first.');
-      await softDeleteEntity(db, { schoolId, entity: 'class', entityId: id, deletedBy: adminId });
-      return { class_id: id, soft_deleted: true };
+      // Single source of truth: deleteClass moves the class AND its
+      // students to the Recycle Bin (2026-12-03) — no duplicate block here.
+      const result = await classesSvc.deleteClass(db, schoolId, id, adminId);
+      return { class_id: id, soft_deleted: true, students_moved: result.students_moved };
     }
   }
 

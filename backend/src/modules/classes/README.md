@@ -10,7 +10,7 @@ CRUD for classes + secure teacher attendance links.
 | GET | / | admin/clerk | List classes with `student_count` and link status. |
 | GET | /:id | admin/clerk | One class. |
 | PATCH | /:id | admin | Update name/section/teacher. |
-| DELETE | /:id | admin | Blocked with 409 if the class has students. |
+| DELETE | /:id | admin | Soft delete; the class AND its students move to the Recycle Bin (restorable 30 days). |
 | POST | /:id/attendance-link/regenerate | admin | New 32-byte token (SHA-256 stored, old token invalidated), expires in `ATTENDANCE_LINK_TTL_DAYS` (default 90). Returns `{link, token, expires_at}` — the raw token is shown once. |
 | POST | /:id/attendance-link/revoke | admin | Revokes the current link immediately. |
 

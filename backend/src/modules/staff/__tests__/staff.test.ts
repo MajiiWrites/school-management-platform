@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import type { Db } from '../../../lib/db';
 import { FakeDb, seed6C1, OTHER_SCHOOL_ID } from '../../sessions/__tests__/fake-db';
 import * as svc from '../service';
-import { decryptPhone } from '../../../lib/crypto';
+import { decryptPhone, decryptString } from '../../../lib/crypto';
 
 function fresh(): { db: Db; schoolId: string; classAId: string; classBId: string } {
   const fake = new FakeDb();
@@ -61,6 +61,30 @@ describe('staff CRUD', () => {
     const plain = await svc.createStaff(db, schoolId, { name: 'Temp Teacher', role: 'teacher' }, 'admin-1');
     await svc.deleteStaff(db, schoolId, plain.id as string, 'admin-1');
     expect((await svc.listStaff(db, schoolId, {})).total).toBe(1);
+  });
+
+  it('stores a CNIC encrypted, returns it dashed, and masks it in change logs', async () => {
+    const s = await svc.createStaff(db, schoolId, { name: 'Ayesha Khan', role: 'teacher', cnic: '3520212345671' }, 'admin-1');
+    expect(s.cnic).toBe('35202-1234567-1');
+    expect(s.cnic_masked).toBe('35202-XXXXXXX-1');
+    const row = await (db as any).staff.findFirst({ where: { id: s.id } });
+    expect(row.cnicEnc).not.toBe('3520212345671');
+    expect(decryptString(row.cnicEnc)).toBe('35202-1234567-1');
+    expect(row.cnicHash).toBeTruthy();
+    const updated = await svc.updateStaff(db, schoolId, s.id as string, { cnic: '35202-7654321-9' }, 'admin-1');
+    expect(updated.cnic).toBe('35202-7654321-9');
+    const logs = (db as any).changeLog.findMany({ where: { entity: 'staff', entityId: s.id } });
+    const cnicLog = logs.filter((l: any) => l.field === 'cnic').find((l: any) => l.oldValue === '35202-XXXXXXX-1');
+    expect(cnicLog.newValue).toBe('35202-XXXXXXX-9');
+    expect(JSON.stringify(logs)).not.toContain('3520212345671');
+    expect(JSON.stringify(logs)).not.toContain('35202-1234567-1');
+  });
+
+  it('rejects an invalid CNIC and treats a masked CNIC as unchanged', async () => {
+    await expect(svc.createStaff(db, schoolId, { name: 'Bad CNIC', role: 'teacher', cnic: '12345' }, 'admin-1')).rejects.toThrow('13-digit Pakistani CNIC');
+    const s = await svc.createStaff(db, schoolId, { name: 'Good CNIC', role: 'teacher', cnic: '35202-1234567-1' }, 'admin-1');
+    const unchanged = await svc.updateStaff(db, schoolId, s.id as string, { cnic: '35202-XXXXXXX-1' }, 'admin-1');
+    expect(unchanged.cnic).toBe('35202-1234567-1');
   });
 });
 

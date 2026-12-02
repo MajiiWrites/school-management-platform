@@ -53,6 +53,8 @@ const SessionsPage = lazy(() => import('./pages/Sessions'));
 const ExamsPage = lazy(() => import('./pages/Exams'));
 const TimetablePage = lazy(() => import('./pages/Timetable'));
 const StaffPage = lazy(() => import('./pages/Staff'));
+// Teachers section (2026-12-03): staff records with role 'teacher'.
+const TeachersPage = lazy(() => import('./pages/Teachers'));
 // P8-TOUR: guided tour + help page (Phase 10 criterion E).
 const HelpPage = lazy(() => import('./pages/Help'));
 // College Mode (college-only; guarded by RequireCollege below).
@@ -252,6 +254,7 @@ export default function App() {
           <Route path="exams" element={<ExamsPage />} />
           <Route path="timetable" element={<TimetablePage />} />
           <Route path="staff" element={<StaffPage />} />
+          <Route path="teachers" element={<TeachersPage />} />
           {/* P8-TOUR: Help page (guided tour + how-tos + glossary). */}
           <Route path="help" element={<HelpPage />} />
           {/* Dead routes moved to top level (above the portal) — see above. */}

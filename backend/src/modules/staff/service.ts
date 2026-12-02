@@ -1,7 +1,8 @@
 // Staff & payroll (6C-1).
-// Staff profiles (phone stored AES-256-GCM + SHA-256 hash, same pattern as
-// parents/teachers — never returned, only masked), class assignments, and
-// SIMPLIFIED payroll (Module E FINAL REBUILD): one SalaryRecord row = one
+// Staff profiles (phone + CNIC stored AES-256-GCM + SHA-256 hash, same
+// pattern as parents — full values are returned only to the school's own
+// authenticated staff, and change history / audit logs carry masked
+// copies only), class assignments, and SIMPLIFIED payroll (Module E FINAL REBUILD): one SalaryRecord row = one
 // payment (month + staff + amount). The agreed monthly salary lives only
 // on Staff.salaryMonthly; month status (Paid / Partially Paid / Unpaid)
 // and the remaining amount are derived from the payments. Staff delete is
@@ -9,7 +10,7 @@
 // must not vanish silently); assignments are removed with the staff row.
 import { ApiError } from '../../lib/errors';
 import { isValidDateString, dateOnly } from '../../lib/dates';
-import { normalizePhone, encryptPhone, decryptPhone, sha256Hex, maskPhone } from '../../lib/crypto';
+import { normalizePhone, encryptPhone, decryptPhone, sha256Hex, maskPhone, encryptString, decryptString } from '../../lib/crypto';
 import { writeAudit } from '../../lib/audit';
 import { writeChangeLogs, logCreate, logDelete } from '../hardening/helpers';
 import { paginatedResponse, parsePagination } from '../../lib/pagination';
@@ -26,10 +27,56 @@ function maskedPhone(enc: string | null | undefined): string | null {
   }
 }
 
+/** CNIC: 13 digits, stored dashed (35202-1234567-1). Accepts dashed,
+ * spaced or plain digits; returns the dashed form or null when invalid.
+ * A masked value (containing X) is not a CNIC — callers treat it as
+ * "unchanged", never encrypt the mask. */
+export function normalizeCnic(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  if (/X/i.test(raw)) return null;
+  const digits = raw.replace(/\D/g, '');
+  if (!/^[1-9]\d{12}$/.test(digits)) return null;
+  return `${digits.slice(0, 5)}-${digits.slice(5, 12)}-${digits.slice(12)}`;
+}
+
+export function maskCnic(dashed: string | null | undefined): string | null {
+  if (!dashed) return null;
+  const m = /^(\d{5})-\d{7}-(\d)$/.exec(dashed);
+  return m ? `${m[1]}-XXXXXXX-${m[2]}` : 'XXXXX-XXXXXXX-X';
+}
+
+function fullCnic(enc: string | null | undefined): string | null {
+  if (!enc) return null;
+  try {
+    return decryptString(enc);
+  } catch {
+    return null;
+  }
+}
+
+function cnicFields(cnic: string | null | undefined): { enc: string | null; hash: string | null } {
+  const normalized = normalizeCnic(cnic);
+  if (!normalized) {
+    if (cnic) throw ApiError.validation('cnic must be a 13-digit Pakistani CNIC, e.g. 35202-1234567-1');
+    return { enc: null, hash: null };
+  }
+  return { enc: encryptString(normalized), hash: sha256Hex(normalized) };
+}
+
+function fullPhone(enc: string | null | undefined): string | null {
+  if (!enc) return null;
+  try {
+    return decryptPhone(enc);
+  } catch {
+    return null;
+  }
+}
+
 export function toPublicStaff(s: any): Record<string, unknown> {
   return {
     id: s.id, school_id: s.schoolId, name: s.name, role: s.role,
-    phone_masked: maskedPhone(s.phoneEnc), email: s.email ?? null,
+    phone_masked: maskedPhone(s.phoneEnc), phone: fullPhone(s.phoneEnc), email: s.email ?? null,
+    cnic: fullCnic(s.cnicEnc), cnic_masked: maskCnic(fullCnic(s.cnicEnc)),
     joining_date: s.joiningDate ? (s.joiningDate instanceof Date ? s.joiningDate.toISOString().slice(0, 10) : s.joiningDate) : null,
     subjects: (s.subjects as string[] | null) ?? [],
     salary_monthly: s.salaryMonthly ?? null,
@@ -77,7 +124,7 @@ export async function listStaff(
 
 export async function createStaff(
   db: Db, schoolId: string,
-  input: { name: string; role: string; phone?: string | null; email?: string | null; joining_date?: string | null; subjects?: string[]; salary_monthly?: number | null },
+  input: { name: string; role: string; phone?: string | null; email?: string | null; joining_date?: string | null; subjects?: string[]; salary_monthly?: number | null; cnic?: string | null },
   actorId: string,
 ): Promise<any> {
   const name = input.name?.trim();
@@ -89,12 +136,14 @@ export async function createStaff(
     throw ApiError.validation('salary_monthly must be an integer >= 0');
   }
   const phone = phoneFields(input.phone ?? null);
+  const cnic = cnicFields(input.cnic ?? null);
   const created = await db.staff.create({
     data: {
       schoolId, name, role: input.role, phoneEnc: phone.enc, phoneHash: phone.hash,
       email: input.email?.trim() || null,
       joiningDate: input.joining_date ? dateOnly(input.joining_date) : null,
       subjects: subjectsOf(input.subjects), salaryMonthly: input.salary_monthly ?? null,
+      cnicEnc: cnic.enc, cnicHash: cnic.hash,
     },
   });
   await logCreate(db, {
@@ -102,7 +151,7 @@ export async function createStaff(
     actorId,
     entity: 'staff',
     entityId: created.id,
-    after: { name: created.name, role: created.role, phone: phone.enc ? maskedPhone(phone.enc) : null, email: created.email, joining_date: created.joiningDate, subjects: created.subjects, salary_monthly: created.salaryMonthly },
+    after: { name: created.name, role: created.role, phone: phone.enc ? maskedPhone(phone.enc) : null, email: created.email, joining_date: created.joiningDate, subjects: created.subjects, salary_monthly: created.salaryMonthly, cnic: cnic.enc ? maskCnic(fullCnic(cnic.enc)) : null },
   });
   await writeAudit(db, { schoolId, actorId, actorType: 'user', action: 'staff.create', entity: 'staff', entityId: created.id, details: { name, role: input.role } });
   return toPublicStaff(created);
@@ -122,11 +171,11 @@ async function getStaffRow(db: Db, schoolId: string, id: string): Promise<any> {
 
 export async function updateStaff(
   db: Db, schoolId: string, id: string,
-  patch: { name?: string; role?: string; phone?: string | null; email?: string | null; joining_date?: string | null; subjects?: string[]; salary_monthly?: number | null },
+  patch: { name?: string; role?: string; phone?: string | null; email?: string | null; joining_date?: string | null; subjects?: string[]; salary_monthly?: number | null; cnic?: string | null },
   actorId: string,
 ): Promise<any> {
   const s = await getStaffRow(db, schoolId, id);
-  const before = { name: s.name, role: s.role, phone: maskedPhone(s.phoneEnc), email: s.email, joining_date: s.joiningDate, subjects: s.subjects, salary_monthly: s.salaryMonthly };
+  const before = { name: s.name, role: s.role, phone: maskedPhone(s.phoneEnc), email: s.email, joining_date: s.joiningDate, subjects: s.subjects, salary_monthly: s.salaryMonthly, cnic: maskCnic(fullCnic(s.cnicEnc)) };
   const data: Record<string, unknown> = {};
   if (patch.name !== undefined) {
     const name = patch.name.trim();
@@ -155,13 +204,22 @@ export async function updateStaff(
     data.joiningDate = patch.joining_date ? dateOnly(patch.joining_date) : null;
   }
   if (patch.subjects !== undefined) data.subjects = subjectsOf(patch.subjects);
+  if (patch.cnic !== undefined && patch.cnic !== null && !/X/i.test(patch.cnic)) {
+    // A masked value means "unchanged" — never encrypt the mask.
+    const cnic = cnicFields(patch.cnic);
+    data.cnicEnc = cnic.enc;
+    data.cnicHash = cnic.hash;
+  } else if (patch.cnic === null) {
+    data.cnicEnc = null;
+    data.cnicHash = null;
+  }
   if (patch.salary_monthly !== undefined) {
     if (patch.salary_monthly !== null && (!Number.isInteger(patch.salary_monthly) || patch.salary_monthly < 0)) throw ApiError.validation('salary_monthly must be an integer >= 0');
     data.salaryMonthly = patch.salary_monthly;
   }
   if (Object.keys(data).length === 0) return toPublicStaff(s);
   const updated = await db.staff.update({ where: { id }, data });
-  await writeChangeLogs(db, { schoolId, actorId, entity: 'staff', entityId: id, before, after: { name: updated.name, role: updated.role, phone: maskedPhone(updated.phoneEnc), email: updated.email, joining_date: updated.joiningDate, subjects: updated.subjects, salary_monthly: updated.salaryMonthly } });
+  await writeChangeLogs(db, { schoolId, actorId, entity: 'staff', entityId: id, before, after: { name: updated.name, role: updated.role, phone: maskedPhone(updated.phoneEnc), email: updated.email, joining_date: updated.joiningDate, subjects: updated.subjects, salary_monthly: updated.salaryMonthly, cnic: maskCnic(fullCnic(updated.cnicEnc)) } });
   await writeAudit(db, { schoolId, actorId, actorType: 'user', action: 'staff.update', entity: 'staff', entityId: id, details: { name: updated.name } });
   return toPublicStaff(updated);
 }

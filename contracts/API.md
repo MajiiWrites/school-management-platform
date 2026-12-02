@@ -16,7 +16,7 @@ Base: `/api/v1`. Envelope: success `{ok:true, data:...}`; error `{ok:false, erro
 
 ## Classes
 - POST /classes {name, section, teacher_name, teacher_phone} (admin)
-- GET /classes, GET /classes/:id, PATCH /classes/:id, DELETE /classes/:id (admin; delete blocked if students exist — return 409)
+- GET /classes, GET /classes/:id, PATCH /classes/:id, DELETE /classes/:id (admin; deleting a class also moves its students to the Recycle Bin — each restorable within 30 days — and returns {students_moved})
 - POST /classes/:id/attendance-link/regenerate (admin) → {link} (full URL, token in path). POST /classes/:id/attendance-link/revoke (admin).
 
 ## Students + OCR
@@ -178,6 +178,8 @@ this note), plus history filters:
 - POST /messages/drafts/:id/approve-send (admin) — direct admin approval: records an APPROVED approval_requests row, then sends now, or marks the draft 'scheduled' when scheduled_for is in the future (the scheduled-messages job picks it up when due). Returns {queued, skipped, skipped_opted_out} or {scheduled: true}.
 - POST /messages/drafts/:id/reject (admin) {reason?} — cancels the draft and rejects any pending approval request for it.
 - GET /messages/log — also accepts ?class_id= (in addition to status/type/date) and each item now carries student_name, parent_phone_masked and the latest message_deliveries row ({status, delivered_at, error}).
+- POST /messages/whatsapp-links {dedupe_keys? | group_id? | queue_ids?} (admin) — approve + wa.me links (snake_case links: {queue_id, student, parent_phone_masked, parent_phone, body, wa_url}); POST /messages/queue/:id/whatsapp-opened — records delivery status 'opened', never 'delivered'.
+- POST /messages/sms-links (admin, 2026-12-03) — same one-tap shape as WhatsApp, but sms: links ({queue_id, student, parent_phone_masked, parent_phone, body, sms_url}); tapping one opens the phone's Messages app with number + text pre-filled (sends from the phone's own SIM). POST /messages/queue/:id/sms-opened — records 'opened', never 'delivered'. Delivery provider CHECK now allows sim/gateway/whatsapp/email/sms (migration 20261203030000).
 - GET /messages/pending-approval — now returns the contract shape {groups: [{group_id, class, class_id, date, absent_count, messages: [{id, student, parent_phone_masked, body, dedupe_key}]}]} (was raw camelCase rows).
 - message_queue.type now also accepts 'result' | 'announcement' | 'custom' (migration 20261106232000_v2_queue_custom_type) so custom drafts send through the existing queue with type 'custom' and dedupe `custom:{draft_id}:{student_id}`.
 - Scheduled job 'scheduled_messages' (every 5 min): sends due scheduled drafts that have an approved approval_requests row; unapproved scheduled drafts stay scheduled and never send. See backend/src/modules/messaging/CUSTOM-MESSAGES.md.

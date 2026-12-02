@@ -35,6 +35,7 @@ const NAV_LABELS: Record<string, { en: string; ur: string }> = {
   exams: { en: 'Exams', ur: 'امتحانات' },
   timetable: { en: 'Timetable', ur: 'ٹائم ٹیبل' },
   'staff-payroll': { en: 'Staff & payroll', ur: 'عملہ اور تنخواہ' },
+  teachers: { en: 'Teachers', ur: 'اساتذہ' },
   // P8-TOUR: Help page nav label.
   help: { en: 'Help', ur: 'مدد' },
   security: { en: 'Security', ur: 'سیکیورٹی' },
