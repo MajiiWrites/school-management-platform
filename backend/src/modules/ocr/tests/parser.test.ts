@@ -244,3 +244,18 @@ test('parseLine: Urdu name spelling is kept exactly as read', () => {
   assert.equal(row?.name, 'محمد علی');
   assert.equal('name_ur' in row, false);
 });
+
+// Dec 2026: a serial printed with the name ("20 Laiba Shah") is ORDER,
+// never part of the name — the same strip the table parser, CSV import
+// and cleanup tool apply. Urdu-Indic digits ("۲۰") are serials too.
+test('parseLine strips a bare serial from the name and keeps it as the roll', () => {
+  const row = parseLine('20 Laiba Shah');
+  assert.equal(row?.name, 'Laiba Shah');
+  assert.equal(row?.roll_no, 20);
+});
+
+test('parseLine strips Urdu-Indic digit serials', () => {
+  const row = parseLine('۲۰ Ahmed Raza');
+  assert.equal(row?.name, 'Ahmed Raza');
+  assert.equal(row?.roll_no, 20);
+});

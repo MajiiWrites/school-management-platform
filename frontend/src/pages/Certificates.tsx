@@ -14,7 +14,7 @@ import type { ClassItem, PageResult, Student } from '../lib/types';
 import { Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useLanguage } from '../lib/i18n';
-import { fmtDateTz } from '../lib/utils';
+import { displayClass, fmtDateTz } from '../lib/utils';
 
 function errText(e: unknown): string {
   return e instanceof ApiClientError ? e.message : 'Could not load or create certificates. Please check your connection and try again.';
@@ -223,7 +223,7 @@ export default function CertificatesPage() {
           <Field label="Class">
             <select className={inputCls} value={classId} onChange={(e) => setClassId(e.target.value)}>
               {classes.map((c) => (
-                <option key={c.id} value={c.id}>Class {c.name}-{c.section}</option>
+                <option key={c.id} value={c.id}>Class {displayClass(c)}</option>
               ))}
             </select>
           </Field>
@@ -259,7 +259,7 @@ export default function CertificatesPage() {
                 <input className={inputCls} value={details.father_name} onChange={(e) => setDetail('father_name', e.target.value)} />
               </Field>
               <Field label="Class">
-                <input className={inputCls} value={klass ? `Class ${klass.name}-${klass.section}` : '—'} disabled />
+                <input className={inputCls} value={klass ? `Class ${displayClass(klass)}` : '—'} disabled />
               </Field>
               <Field label="Roll number">
                 <input className={inputCls} type="number" min={0} value={details.roll_no} onChange={(e) => setDetail('roll_no', e.target.value)} />
@@ -324,7 +324,7 @@ export default function CertificatesPage() {
           )}
         </div>
         {idCardIssuedAt && <p className="mt-3 text-sm text-slate-600">ID card issued on {fmtDateTz(idCardIssuedAt)}.</p>}
-        {studentDetail && <p className="mt-1 text-xs text-slate-500">Student record: {studentDetail.name} · Class {klass ? `${klass.name}-${klass.section}` : '—'}</p>}
+        {studentDetail && <p className="mt-1 text-xs text-slate-500">Student record: {studentDetail.name} · Class {klass ? displayClass(klass) : '—'}</p>}
       </Card>
 
       {!studentId ? (

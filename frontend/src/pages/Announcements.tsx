@@ -10,7 +10,7 @@ import type { ClassItem, PageResult } from '../lib/types';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useLanguage } from '../lib/i18n';
-import { fmtDateTz } from '../lib/utils';
+import { displayClass, fmtDateTz } from '../lib/utils';
 
 function errText(e: unknown): string {
   return e instanceof ApiClientError ? e.message : 'Could not load or save announcements. Please check your connection and try again.';
@@ -182,7 +182,7 @@ export default function AnnouncementsPage() {
                 <select className={inputCls} value={targetClass} onChange={(e) => setTargetClass(e.target.value)}>
                   <option value="">Pick a class</option>
                   {classes.map((c) => (
-                    <option key={c.id} value={c.id}>Class {c.name}-{c.section}</option>
+                    <option key={c.id} value={c.id}>Class {displayClass(c)}</option>
                   ))}
                 </select>
               </Field>

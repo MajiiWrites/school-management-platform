@@ -8,6 +8,7 @@
 //   "3. احمد رضا 0322-7654321"
 //   "Roll No 4, Bilal Ahmed, 0333 1112223"
 import { normalizePkPhone, normalizeName } from './phone.js';
+import { splitLeadingSerial } from '../../lib/student-names.js';
 
 export interface ExistingStudent {
   id?: string;
@@ -140,14 +141,13 @@ export function parseLine(line: string): Omit<ParsedRow, 'duplicate' | 'duplicat
   if (roll_no === null) {
     // A bare serial with no punctuation ("1 Ahmed Raza", "Sr 1 Ahmed
     // Raza") is the same serial marker as "1." — strip it from the name
-    // and keep it as the roll number. Only when a name follows (lookahead
-    // for a letter), so a bare number on its own is never a student row.
-    const serial = rest.match(
-      /^\s*(?:(?:sr\.?|s\.?\s?no\.?)\s*\.?\s*)?(\d{1,3})\s*[.)\-–:]?\s+(?=[A-Za-z\u0600-\u06FF])/i,
-    );
-    if (serial) {
-      roll_no = parseInt(serial[1]!, 10);
-      rest = rest.slice(serial[0].length);
+    // and keep it as the roll number. Shared helper (lib/student-names):
+    // the OCR table parser, CSV import and the cleanup tool strip
+    // exactly the same way, including Urdu-Indic digits ("۲۰ احمد").
+    const { serial, name: stripped } = splitLeadingSerial(rest);
+    if (serial !== null) {
+      roll_no = serial;
+      rest = stripped;
     }
   }
   rest = rest.replace(URDU_RUN, ' ');

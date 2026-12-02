@@ -12,7 +12,7 @@ import type {
   SenderNumberSettings,
   Student,
 } from '../lib/types';
-import { fmtDate, fmtDateTime } from '../lib/utils';
+import { displayClass, fmtDate, fmtDateTime } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner, Tabs, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 
@@ -552,7 +552,7 @@ function SessionsTab() {
             <select className={inputCls} value={fromClass} onChange={(e) => { setFromClass(e.target.value); setSelected(new Set()); }}>
               <option value="">Select…</option>
               {classes.map((c) => (
-                <option key={c.id} value={c.id}>Class {c.name}-{c.section}</option>
+                <option key={c.id} value={c.id}>Class {displayClass(c)}</option>
               ))}
             </select>
           </Field>
@@ -560,7 +560,7 @@ function SessionsTab() {
             <select className={inputCls} value={toClass} onChange={(e) => setToClass(e.target.value)}>
               <option value="">Select…</option>
               {classes.map((c) => (
-                <option key={c.id} value={c.id}>Class {c.name}-{c.section}</option>
+                <option key={c.id} value={c.id}>Class {displayClass(c)}</option>
               ))}
             </select>
           </Field>
@@ -607,7 +607,7 @@ function SessionsTab() {
       <ConfirmDialog
         open={confirmingPromote}
         title={`Promote ${selected.size} student(s)?`}
-        message={`Are you sure? This will move ${selected.size} selected student(s) to ${classes.find((c) => c.id === toClass) ? `Class ${classes.find((c) => c.id === toClass)?.name}-${classes.find((c) => c.id === toClass)?.section}` : 'the selected class'} for the current session. This changes their class enrolment.`}
+        message={`Are you sure? This will move ${selected.size} selected student(s) to ${classes.find((c) => c.id === toClass) ? `Class ${displayClass(classes.find((c) => c.id === toClass)!)}` : 'the selected class'} for the current session. This changes their class enrolment.`}
         confirmLabel={`Promote ${selected.size} student(s)`}
         tone="primary"
         onConfirm={() => {

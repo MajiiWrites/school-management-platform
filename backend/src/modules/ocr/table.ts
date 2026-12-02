@@ -18,6 +18,7 @@
 import type { OcrWord } from './ocr-engine.js';
 import { assignSerialRolls, extractPhone, type ExistingStudent, type ParsedRow } from './parser.js';
 import { normalizeName, normalizePkPhone } from './phone.js';
+import { stripLeadingSerial } from '../../lib/student-names.js';
 
 export interface TableParseResult {
   /** True when a real table (≥2 columns, ≥2 data rows) was found. */
@@ -288,7 +289,11 @@ export function parseTableWords(words: OcrWord[], existing: ExistingStudent[] = 
     };
     const roleIndex = (role: string): number => roles.indexOf(role);
     const studentIdx = roleIndex('student');
-    const name = studentIdx >= 0 ? cellText(studentIdx) : cellText(0);
+    // Dec 2026: the serial printed with the name ("20 Laiba Shah") is
+    // ORDER, not part of the name — strip it here (the line parser
+    // already did; the table parser took the cell verbatim, which is
+    // how serials reached stored names and parent messages).
+    const name = stripLeadingSerial(studentIdx >= 0 ? cellText(studentIdx) : cellText(0));
     // A student name must contain letters — a row of bare numbers/roll
     // numbers is not a student (this also stops a plain "1. Name phone"
     // list being misread as a table: its roll numbers would land in the
@@ -358,7 +363,9 @@ export function parseTableTextLines(rawText: string, existing: ExistingStudent[]
   const rows: ParsedRow[] = [];
   for (const line of lines) {
     const parts = line.split(' | ');
-    const name = (parts[0] ?? '').trim();
+    // Stored pipe lines predate the serial strip: a re-opened review
+    // re-parses here, so strip again to show the clean name.
+    const name = stripLeadingSerial((parts[0] ?? '').trim());
     const parentName = (parts[1] ?? '').trim() || null;
     const phoneRaw = (parts[2] ?? '').trim();
     const parent_phone = phoneRaw ? normalizePkPhone(phoneRaw) : null;

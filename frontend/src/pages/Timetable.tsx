@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, ApiClientError } from '../lib/api';
 import type { ClassItem, PageResult, StaffItem, TimetableEntryItem, TimetablePhotoCell, TimetablePhotoConfirmResult, TimetablePhotoUpload } from '../lib/types';
+import { displayClass } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner, Tabs, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 import ImageZoom from '../components/ImageZoom';
@@ -153,7 +154,7 @@ export default function TimetablePage() {
       const name = (c.teacher_name ?? '').trim();
       if (!name || staffNames.has(name.toLowerCase())) continue;
       staffNames.add(name.toLowerCase());
-      opts.push({ value: `name:${name}`, label: `${name} — Class ${c.name}-${c.section} teacher` });
+      opts.push({ value: `name:${name}`, label: `${name} — Class ${displayClass(c)} teacher` });
     }
     return opts;
   }, [teachers, classes]);
@@ -294,7 +295,7 @@ export default function TimetablePage() {
           <select className={inputCls + ' w-auto'} value={selectedClass} onChange={(e) => setSelectedClass(e.target.value)}>
             <option value="">Select a class…</option>
             {classes.map((c) => (
-              <option key={c.id} value={c.id}>Class {c.name}-{c.section}</option>
+              <option key={c.id} value={c.id}>Class {displayClass(c)}</option>
             ))}
           </select>
         ) : (
@@ -360,7 +361,7 @@ export default function TimetablePage() {
             <select className={inputCls} value={photoClassId} onChange={(e) => setPhotoClassId(e.target.value)}>
               <option value="">Whole-school sheet / not sure</option>
               {classes.map((c) => (
-                <option key={c.id} value={c.id}>Class {c.name}-{c.section}</option>
+                <option key={c.id} value={c.id}>Class {displayClass(c)}</option>
               ))}
             </select>
           </Field>
@@ -509,12 +510,12 @@ export default function TimetablePage() {
                                 value={c.class_id ?? ''}
                                 onChange={(e) => {
                                   const klass = classes.find((k) => k.id === e.target.value);
-                                  updatePhotoCell(i, { class_id: e.target.value || null, class_label: klass ? `${klass.name}-${klass.section}` : c.class_label });
+                                  updatePhotoCell(i, { class_id: e.target.value || null, class_label: klass ? displayClass(klass) : c.class_label });
                                 }}
                               >
                                 <option value="">Pick class…</option>
                                 {classes.map((k) => (
-                                  <option key={k.id} value={k.id}>Class {k.name}-{k.section}</option>
+                                  <option key={k.id} value={k.id}>Class {displayClass(k)}</option>
                                 ))}
                               </select>
                               {c.class_label && !c.class_id && (
@@ -619,7 +620,7 @@ export default function TimetablePage() {
             >
               <option value="">Select…</option>
               {classes.map((c) => (
-                <option key={c.id} value={c.id}>Class {c.name}-{c.section}</option>
+                <option key={c.id} value={c.id}>Class {displayClass(c)}</option>
               ))}
             </select>
           </Field>

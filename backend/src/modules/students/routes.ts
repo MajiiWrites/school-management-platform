@@ -85,6 +85,33 @@ studentsRouter.get(
   }),
 );
 
+// --- Serial-number cleanup (Dec 2026): preview + apply. Admin-only:
+// a bulk rename must not bypass the approval-queue design via a clerk
+// role, and the preview lets the admin see every change first.
+studentsRouter.get(
+  '/classes/:id/students/serial-name-cleanup',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const { id } = parseBody(classIdParams, req.params);
+    const result = await service.previewSerialNameCleanup(getDb(), schoolIdOf(req), id);
+    res.json({ ok: true, data: result });
+  }),
+);
+
+studentsRouter.post(
+  '/classes/:id/students/serial-name-cleanup',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const { id } = parseBody(classIdParams, req.params);
+    const body = parseBody(
+      z.object({ confirm: z.literal(true), ids: z.array(uuidSchema).max(1100) }),
+      req.body,
+    );
+    const result = await service.cleanupSerialNames(getDb(), schoolIdOf(req), id, body.ids, req.user!.sub);
+    res.json({ ok: true, data: result });
+  }),
+);
+
 studentsRouter.post(
   '/classes/:id/students/import-csv',
   requireAdminOrClerk,

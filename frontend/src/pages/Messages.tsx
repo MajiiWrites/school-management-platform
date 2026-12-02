@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiClientError } from '../lib/api';
 import type { ClassItem, MessageLogItem, MessageTemplateRow, MessageType, PendingGroup, SmsStatus } from '../lib/types';
-import { fmtDateTime } from '../lib/utils';
+import { displayClass, fmtDateTime } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Pager, Spinner, Tabs, inputCls, useToast } from '../components/ui';
 import Tooltip from '../components/Tooltip'; // P8-TOUR: plain-word tooltip on "dedupe key".
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -308,7 +308,7 @@ export default function MessagesPage() {
             <select className={inputCls + ' w-auto'} value={logClass} onChange={(e) => { setLogClass(e.target.value); setLogPage(1); }} autoComplete="off">
               <option value="">All classes</option>
               {classes.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}-{c.section}</option>
+                <option key={c.id} value={c.id}>{displayClass(c)}</option>
               ))}
             </select>
           </div>

@@ -9,6 +9,7 @@ import type { FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, collegeApi, ApiClientError } from '../lib/api';
 import type { ClassItem, CollegeCourse, CollegeMark, ExamItem, PageResult, StaffItem, Student } from '../lib/types';
+import { displayClass } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Modal, Spinner, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 
@@ -456,7 +457,7 @@ function MarksEntryForm({ semesterId: _semesterId, examId, courses, onSaved }: {
             <option value="">Select…</option>
             {classes.map((c) => (
               <option key={c.id} value={c.id}>
-                Class {c.name}-{c.section}
+                Class {displayClass(c)}
               </option>
             ))}
           </select>

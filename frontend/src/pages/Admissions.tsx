@@ -7,6 +7,7 @@ import { admissionsApi, ApiClientError } from '../lib/api';
 import type { AdmissionInquiry, AdmissionStatus, PageResult } from '../lib/types';
 import { api } from '../lib/api';
 import type { ClassItem } from '../lib/types';
+import { displayClass } from '../lib/utils';
 import { Badge, Button, EmptyState, ErrorBanner, Field, inputCls, Modal, Pager, Spinner, Tabs, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 
@@ -284,7 +285,7 @@ function AdmitModal({
             <option value="">Choose a class…</option>
             {classes.map((c) => (
               <option key={c.id} value={c.id}>
-                Class {c.name}-{c.section}
+                Class {displayClass(c)}
               </option>
             ))}
           </select>
@@ -302,7 +303,7 @@ function AdmitModal({
       </form>
       <ConfirmDialog
         open={confirming}
-        title={`Admit ${inquiry.student_name}${chosen ? ` into Class ${chosen.name}-${chosen.section}` : ''}?`}
+        title={`Admit ${inquiry.student_name}${chosen ? ` into Class ${displayClass(chosen)}` : ''}?`}
         message="This creates the student and the first fee voucher in one step. It cannot be undone except by deleting the student."
         confirmLabel="Admit student"
         tone="primary"

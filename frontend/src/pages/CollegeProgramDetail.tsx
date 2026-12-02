@@ -7,6 +7,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, collegeApi, ApiClientError } from '../lib/api';
 import type { ClassItem, CollegeProgram, CollegeSemester, CollegeTopper, ExamItem, PageResult, Student } from '../lib/types';
 import { formatGpa } from '../lib/college';
+import { displayClass } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 
@@ -233,7 +234,7 @@ function EnrollStudentForm({ programId, semesters }: { programId: string; semest
             <option value="">Select…</option>
             {classes.map((c) => (
               <option key={c.id} value={c.id}>
-                Class {c.name}-{c.section}
+                Class {displayClass(c)}
               </option>
             ))}
           </select>

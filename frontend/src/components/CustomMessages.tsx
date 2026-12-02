@@ -18,7 +18,7 @@ import type {
 } from '../lib/types';
 import { MESSAGE_VARIABLES } from '../lib/types';
 import { smsPartCount } from '../lib/sms';
-import { fmtDateTime } from '../lib/utils';
+import { displayClass, fmtDateTime } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Pager, Spinner, inputCls, useToast } from '../components/ui';
 import Tooltip from './Tooltip'; // P8-TOUR: plain-word tooltip on "scheduled message".
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -37,7 +37,7 @@ function draftStatusBadge(status: MessageDraftRow['status']) {
 function recipientSummary(d: MessageDraftRow, classes: ClassItem[]): string {
   const className = (id: string | null) => {
     const c = classes.find((x) => x.id === id);
-    return c ? `${c.name}-${c.section}` : '—';
+    return c ? displayClass(c) : '—';
   };
   switch (d.recipientType) {
     case 'all_parents':
@@ -381,7 +381,7 @@ export default function CustomMessages() {
               <select className={inputCls} value={classId} onChange={(e) => setClassId(e.target.value)} autoComplete="off">
                 <option value="">Pick a class…</option>
                 {classes.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}-{c.section}</option>
+                  <option key={c.id} value={c.id}>{displayClass(c)}</option>
                 ))}
               </select>
             </>

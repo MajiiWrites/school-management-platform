@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { homeworkApi, ApiClientError, api } from '../lib/api';
 import type { HomeworkItem, ClassItem, PageResult } from '../lib/types';
+import { displayClass } from '../lib/utils';
 import { Badge, Button, EmptyState, ErrorBanner, Field, inputCls, Modal, Spinner, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 
@@ -105,7 +106,7 @@ export default function HomeworkPage() {
           <option value="">All classes</option>
           {classes.map((c) => (
             <option key={c.id} value={c.id}>
-              Class {c.name}-{c.section}
+              Class {displayClass(c)}
             </option>
           ))}
         </select>
@@ -257,7 +258,7 @@ function HomeworkFormModal({
             <option value="">Choose a class…</option>
             {classes.map((c) => (
               <option key={c.id} value={c.id}>
-                Class {c.name}-{c.section}
+                Class {displayClass(c)}
               </option>
             ))}
           </select>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, apiDownload, ApiClientError } from '../lib/api';
 import type { ClassItem, PageResult } from '../lib/types';
-import { fmtPKR, todayISO } from '../lib/utils';
+import { displayClass, fmtPKR, todayISO } from '../lib/utils';
 import { Button, Card, EmptyState, ErrorBanner, Pager, Spinner, Tabs, inputCls, useToast } from '../components/ui';
 
 function errText(e: unknown): string {
@@ -281,7 +281,7 @@ export default function ReportsPage() {
               <option value="">All classes</option>
               {classes.map((c) => (
                 <option key={c.id} value={c.id}>
-                  Class {c.name}-{c.section}
+                  Class {displayClass(c)}
                 </option>
               ))}
             </select>

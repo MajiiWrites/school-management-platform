@@ -180,3 +180,44 @@ test('parseTableTextLines returns null for plain OCR text (fallback)', () => {
   assert.equal(parseTableTextLines('1. Ahmed Raza 0301-2345678\n2. Fatima Khan'), null);
   assert.equal(parseTableTextLines(''), null);
 });
+
+// Dec 2026: when a printed list glues the serial into the name column
+// ("20 Laiba Shah" in one cell), the stored name must be clean — the
+// serial is ORDER, and parent messages must never read
+// "your child 20 Laiba Shah". Previously the table parser took the cell
+// verbatim while only the line parser stripped.
+test('parseTableWords strips a serial glued to the student name', () => {
+  const rowA = [
+    w('20', 26, 101, 28),
+    w('Laiba', 66, 101, 70),
+    w('Shah', 150, 101, 60),
+    w('Muhammad', 587, 101, 90),
+    w('Aslam', 690, 101, 60),
+    w('0301-2345601', 1106, 101, 150),
+  ];
+  const rowB = [
+    w('21', 26, 177, 28),
+    w('Hassan', 66, 177, 80),
+    w('Ali', 160, 177, 40),
+    w('Ahmed', 587, 177, 70),
+    w('Raza', 670, 177, 55),
+    w('0301-2345602', 1106, 177, 150),
+  ];
+  const res = parseTableWords([...HEADER, ...rowA, ...rowB]);
+  assert.equal(res.detected, true);
+  assert.equal(res.rows.length, 2);
+  assert.equal(res.rows[0]!.name, 'Laiba Shah');
+  assert.equal(res.rows[1]!.name, 'Hassan Ali');
+  // Rolls come from serial position, not the printed serial.
+  assert.equal(res.rows[0]!.roll_no, 1);
+  assert.equal(res.rows[1]!.roll_no, 2);
+});
+
+test('parseTableTextLines strips serials stored in the pipe format', () => {
+  const rows = parseTableTextLines(
+    '20 Laiba Shah | Muhammad Aslam | 03012345601\n21 Hassan Ali | Ahmed Raza | 03012345602',
+  );
+  assert.ok(rows);
+  assert.equal(rows![0]!.name, 'Laiba Shah');
+  assert.equal(rows![1]!.name, 'Hassan Ali');
+});

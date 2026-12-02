@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { cx } from '../lib/utils';
 
@@ -247,11 +247,21 @@ export interface ToastItem {
 
 export function useToast() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const push = (kind: ToastItem['kind'], text: string) => {
+  // Stable identity (useCallback, empty deps): a plain closure here is
+  // recreated on EVERY render, so any useCallback/useEffect depending on
+  // `push` refires forever — Dec 2026, that loop flooded Custom Messages
+  // with 30+ identical toasts and hammered the API into rate limits.
+  // Dedupe + cap: an identical toast never stacks, and at most 3 are
+  // visible, so no future failure can cover the screen again.
+  const push = useCallback((kind: ToastItem['kind'], text: string) => {
     const id = Date.now() + Math.random();
-    setToasts((t) => [...t, { id, kind, text }]);
+    setToasts((t) => {
+      if (t.some((x) => x.kind === kind && x.text === text)) return t;
+      const next = [...t, { id, kind, text }];
+      return next.length > 3 ? next.slice(next.length - 3) : next;
+    });
     window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4500);
-  };
+  }, []);
   const view = (
     <div className="pointer-events-none fixed bottom-4 left-1/2 z-[60] flex w-full max-w-md -translate-x-1/2 flex-col gap-2 px-4">
       {toasts.map((t) => (

@@ -7,7 +7,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, apiDownload, ApiClientError } from '../lib/api';
 import type { ClassItem, PageResult, PayrollSummaryItem, SalarySlipData, StaffAssignmentItem, StaffItem } from '../lib/types';
-import { currentMonth, fmtPKR, monthName } from '../lib/utils';
+import { currentMonth, displayClass, fmtPKR, monthName } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Modal, Spinner, Tabs, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 
@@ -262,7 +262,7 @@ export default function StaffPage() {
                         <select className={inputCls + ' w-auto'} value={assignClass} onChange={(e) => setAssignClass(e.target.value)} required>
                           <option value="">Select class…</option>
                           {classes.map((c) => (
-                            <option key={c.id} value={c.id}>Class {c.name}-{c.section}</option>
+                            <option key={c.id} value={c.id}>Class {displayClass(c)}</option>
                           ))}
                         </select>
                         <input className={inputCls + ' w-auto'} value={assignSubject} onChange={(e) => setAssignSubject(e.target.value)} placeholder="Subject" autoComplete="off" required />

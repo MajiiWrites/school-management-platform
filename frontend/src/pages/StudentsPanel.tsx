@@ -118,6 +118,13 @@ export default function StudentsPanel({
   const [pendingRemove, setPendingRemove] = useState<Student | null>(null);
   const [pendingImport, setPendingImport] = useState<File | null>(null);
   const [preview, setPreview] = useState<{ file: File; data: ImportPreview } | null>(null);
+  // Dec 2026: serial-number cleanup (names like "20 Laiba Shah").
+  const [cleanupPreview, setCleanupPreview] = useState<{
+    items: Array<{ id: string; name: string; proposed: string }>;
+    total: number;
+  } | null>(null);
+  const [cleanupChecking, setCleanupChecking] = useState(false);
+  const [cleanupBusy, setCleanupBusy] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
   // 6B: move-student UI — target class list + pending move.
   const [classes, setClasses] = useState<ClassItem[]>([]);
@@ -215,6 +222,54 @@ export default function StudentsPanel({
     }
   };
 
+  // Dec 2026: serial-number cleanup — preview first, rename only on
+  // confirm. The server skips names that would collide and reports them
+  // instead of failing the batch.
+  const openCleanup = async () => {
+    setCleanupChecking(true);
+    try {
+      const data = await api<{
+        items: Array<{ id: string; name: string; proposed: string }>;
+        total: number;
+      }>(`/classes/${classId}/students/serial-name-cleanup`);
+      setCleanupPreview(data);
+    } catch (e) {
+      push('error', errText(e));
+    } finally {
+      setCleanupChecking(false);
+    }
+  };
+
+  const applyCleanup = async () => {
+    if (!cleanupPreview || cleanupPreview.items.length === 0) return;
+    setCleanupBusy(true);
+    try {
+      const res = await api<{
+        renamed: Array<{ id: string; name: string; proposed: string }>;
+        skipped: Array<{ id: string; name: string | null; reason: string }>;
+      }>(`/classes/${classId}/students/serial-name-cleanup`, {
+        method: 'POST',
+        body: { confirm: true, ids: cleanupPreview.items.map((i) => i.id) },
+      });
+      const skippedNote =
+        res.skipped.length > 0 ? ` ${res.skipped.length} skipped (${res.skipped[0]!.reason})` : '';
+      push(
+        'success',
+        `Renamed ${res.renamed.length} student${res.renamed.length === 1 ? '' : 's'}.${skippedNote}`,
+      );
+      setCleanupPreview(null);
+      if (serverPaged && onRefresh) onRefresh();
+      else {
+        const fresh = await api<{ items: Student[] }>(`/classes/${classId}/students?limit=200`);
+        setStudents(fresh.items);
+      }
+    } catch (e) {
+      push('error', errText(e));
+    } finally {
+      setCleanupBusy(false);
+    }
+  };
+
   // 6B: move a student to another section/class (ConfirmDialog below).
   const moveStudent = async (student: Student, toClassId: string) => {
     setMoveBusy(true);
@@ -276,6 +331,14 @@ export default function StudentsPanel({
               e.target.value = '';
             }}
           />
+          <Button
+            variant="secondary"
+            disabled={cleanupChecking || !classId}
+            onClick={() => void openCleanup()}
+            title="Names imported from printed lists sometimes carry their row serial (e.g. '20 Laiba Shah'). Preview every fix before renaming."
+          >
+            {cleanupChecking ? 'Checking names…' : 'Fix serial numbers in names'}
+          </Button>
           <Button
             onClick={() => {
               setEditing(null);
@@ -486,6 +549,47 @@ export default function StudentsPanel({
             >
               {importing ? 'Importing…' : `Import ${preview.data.valid} valid ${preview.data.valid === 1 ? 'student' : 'students'}`}
             </Button>
+          </div>
+        </Modal>
+      )}
+      {cleanupPreview && (
+        <Modal title="Fix serial numbers in names" onClose={() => setCleanupPreview(null)}>
+          <p className="mb-3 text-sm text-slate-600">
+            {cleanupPreview.total === 0
+              ? 'No student names in this class start with a serial number. Nothing to fix.'
+              : 'These names start with a serial number from a printed list. The serial is not part of the name — it also appears in parent messages. Confirm to rename:'}
+          </p>
+          {cleanupPreview.total > 0 && (
+            <div className="max-h-80 overflow-auto rounded-xl border border-slate-200">
+              <table className="w-full min-w-[420px] text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+                    <th className="px-3 py-2">Current name</th>
+                    <th className="px-3 py-2">New name</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {cleanupPreview.items.map((item) => (
+                    <tr key={item.id}>
+                      <td className="px-3 py-2">{item.name}</td>
+                      <td className="px-3 py-2 font-medium">{item.proposed}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="mt-4 flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setCleanupPreview(null)}>
+              Cancel
+            </Button>
+            {cleanupPreview.total > 0 && (
+              <Button disabled={cleanupBusy} onClick={() => void applyCleanup()}>
+                {cleanupBusy
+                  ? 'Renaming…'
+                  : `Rename ${cleanupPreview.total} student${cleanupPreview.total === 1 ? '' : 's'}`}
+              </Button>
+            )}
           </div>
         </Modal>
       )}

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, ApiClientError } from '../lib/api';
 import type { AcademicSession, ClassItem, PageResult, PromotionBatch, PromotionItem, PromotionOutcome, PromotionPreview, Student } from '../lib/types';
-import { fmtDate, todayISO } from '../lib/utils';
+import { displayClass, fmtDate, todayISO } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Modal, Spinner, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 
@@ -342,7 +342,7 @@ export default function SessionsPage() {
             <select className={inputCls} value={fromClass} onChange={(e) => setFromClass(e.target.value)}>
               <option value="">Select…</option>
               {classes.map((c) => (
-                <option key={c.id} value={c.id}>Class {c.name}-{c.section}</option>
+                <option key={c.id} value={c.id}>Class {displayClass(c)}</option>
               ))}
             </select>
           </Field>
@@ -357,7 +357,7 @@ export default function SessionsPage() {
             <select className={inputCls} value={toClass} onChange={(e) => setToClass(e.target.value)} disabled={outcome !== 'promoted'}>
               <option value="">Select…</option>
               {classes.map((c) => (
-                <option key={c.id} value={c.id}>Class {c.name}-{c.section}</option>
+                <option key={c.id} value={c.id}>Class {displayClass(c)}</option>
               ))}
             </select>
           </Field>
@@ -366,7 +366,7 @@ export default function SessionsPage() {
         {fromClass && fromStudents.length > 0 && (
           <div className="mt-4">
             <p className="text-sm font-medium text-slate-700">
-              Students in {classes.find((c) => c.id === fromClass) ? `Class ${classes.find((c) => c.id === fromClass)!.name}-${classes.find((c) => c.id === fromClass)!.section}` : ''} — {selectedIds.size} selected
+              Students in {classes.find((c) => c.id === fromClass) ? `Class ${displayClass(classes.find((c) => c.id === fromClass)!)}` : ''} — {selectedIds.size} selected
             </p>
             <ul className="mt-2 divide-y divide-slate-100 text-sm">
               {fromStudents.map((s) => (
@@ -493,7 +493,7 @@ export default function SessionsPage() {
               <select className={inputCls} value={editToClass} onChange={(e) => setEditToClass(e.target.value)}>
                 <option value="">Select…</option>
                 {classes.filter((c) => c.id !== editingPromotion.to_class_id).map((c) => (
-                  <option key={c.id} value={c.id}>Class {c.name}-{c.section}</option>
+                  <option key={c.id} value={c.id}>Class {displayClass(c)}</option>
                 ))}
               </select>
             </Field>

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, ApiClientError } from '../lib/api';
 import type { AcademicSession, ClassItem, DatesheetItem, ExamItem, ExamType, GradingScaleItem, PageResult } from '../lib/types';
-import { fmtDate, todayISO } from '../lib/utils';
+import { displayClass, fmtDate, todayISO } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner, Tabs, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { EXAM_TYPE_LABELS } from '../lib/types';
@@ -266,7 +266,7 @@ export default function ExamsPage() {
                             <li key={d.id} className="flex flex-wrap items-center gap-2 py-2">
                               <span className="font-medium">{d.subject}</span>
                               <span className="text-slate-500">
-                                {classes.find((c) => c.id === d.class_id) ? `Class ${classes.find((c) => c.id === d.class_id)?.name}-${classes.find((c) => c.id === d.class_id)?.section}` : ''} · {fmtDate(d.date)} · {d.start_time}–{d.end_time}
+                                {classes.find((c) => c.id === d.class_id) ? `Class ${displayClass(classes.find((c) => c.id === d.class_id)!)}` : ''} · {fmtDate(d.date)} · {d.start_time}–{d.end_time}
                               </span>
                               <Button variant="ghost" onClick={() => setPendingDelete({ kind: 'datesheet', id: d.id, label: d.subject })}>Remove</Button>
                             </li>
@@ -278,7 +278,7 @@ export default function ExamsPage() {
                           <select className={inputCls} value={dsClass} onChange={(e) => setDsClass(e.target.value)} required>
                             <option value="">Select…</option>
                             {classes.map((c) => (
-                              <option key={c.id} value={c.id}>Class {c.name}-{c.section}</option>
+                              <option key={c.id} value={c.id}>Class {displayClass(c)}</option>
                             ))}
                           </select>
                         </Field>
@@ -332,7 +332,7 @@ export default function ExamsPage() {
                 <select className={inputCls + ' w-auto'} value={scaleClass} onChange={(e) => setScaleClass(e.target.value)}>
                   <option value="">School default (all classes)</option>
                   {classes.map((c) => (
-                    <option key={c.id} value={c.id}>Class {c.name}-{c.section}</option>
+                    <option key={c.id} value={c.id}>Class {displayClass(c)}</option>
                   ))}
                 </select>
                 <Button variant="secondary" onClick={seedDefaults}>Seed default A+–F</Button>
@@ -349,7 +349,7 @@ export default function ExamsPage() {
                     <Badge tone={g.is_passing ? 'green' : 'red'}>{g.grade}</Badge>
                     <span>{g.min_marks}–{g.max_marks} marks</span>
                     <span className="text-slate-500">GPA {g.gpa_points} · {g.is_passing ? 'Passing' : 'Failing'}</span>
-                    <span className="text-slate-500">{g.class_id ? `Class ${classes.find((c) => c.id === g.class_id)?.name}-${classes.find((c) => c.id === g.class_id)?.section}` : 'School default'}</span>
+                    <span className="text-slate-500">{g.class_id ? `Class ${displayClass(classes.find((c) => c.id === g.class_id)!)}` : 'School default'}</span>
                     <Button variant="ghost" onClick={() => setPendingDelete({ kind: 'scale', id: g.id, label: g.grade })}>Delete</Button>
                   </li>
                 ))}
@@ -360,7 +360,7 @@ export default function ExamsPage() {
                 <select className={inputCls} value={band.class_id} onChange={(e) => setBand({ ...band, class_id: e.target.value })}>
                   <option value="">Default</option>
                   {classes.map((c) => (
-                    <option key={c.id} value={c.id}>Class {c.name}-{c.section}</option>
+                    <option key={c.id} value={c.id}>Class {displayClass(c)}</option>
                   ))}
                 </select>
               </Field>

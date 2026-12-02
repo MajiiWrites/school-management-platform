@@ -4,6 +4,7 @@ import { normalizePhone, encryptPhone, decryptPhone, sha256Hex, maskPhone, norma
 import { writeAudit } from '../../lib/audit';
 import { writeChangeLogs, logCreate, softDeleteEntity, isUniqueViolation } from '../hardening/helpers';
 import { paginatedResponse, parsePagination } from '../../lib/pagination';
+import { stripLeadingSerial } from '../../lib/student-names';
 import type { Db } from '../../lib/db';
 
 export interface StudentInput {
@@ -461,6 +462,85 @@ export async function updateStudent(db: Db, schoolId: string, id: string, patch:
 }
 
 /**
+ * Serial-number cleanup (Dec 2026): names imported from printed lists
+ * sometimes carry their row serial ("20 Laiba Shah"). The serial is not
+ * part of the name — parent messages read "your child 20 Laiba Shah".
+ * Preview lists every affected name with its proposed fix; apply renames
+ * through updateStudent so change history + audit are written, and skips
+ * (never fails the batch) any rename that would collide with an existing
+ * name. Admin-only at the route layer.
+ */
+export interface SerialNameCleanupItem {
+  id: string;
+  name: string;
+  proposed: string;
+}
+
+export async function previewSerialNameCleanup(
+  db: Db,
+  schoolId: string,
+  classId: string,
+): Promise<{ items: SerialNameCleanupItem[]; total: number }> {
+  await assertClassInSchool(db, schoolId, classId);
+  const rows: Array<{ id: string; name: string }> = await db.student.findMany({
+    where: { schoolId, classId, deletedAt: null },
+    select: { id: true, name: true },
+    orderBy: [{ rollNo: 'asc' }, { name: 'asc' }],
+  });
+  const items = rows
+    .map((r) => ({
+      id: r.id,
+      name: r.name,
+      proposed: stripLeadingSerial(r.name),
+    }))
+    .filter((i) => i.proposed !== i.name && i.proposed.trim() !== '');
+  return { items, total: items.length };
+}
+
+export async function cleanupSerialNames(
+  db: Db,
+  schoolId: string,
+  classId: string,
+  ids: string[],
+  actorId?: string,
+): Promise<{
+  renamed: SerialNameCleanupItem[];
+  skipped: Array<{ id: string; name: string | null; reason: string }>;
+}> {
+  await assertClassInSchool(db, schoolId, classId);
+  const rows: Array<{ id: string; name: string }> = await db.student.findMany({
+    where: { id: { in: ids }, schoolId, classId, deletedAt: null },
+    select: { id: true, name: true },
+  });
+  const byId = new Map(rows.map((r) => [r.id, r.name]));
+  const renamed: SerialNameCleanupItem[] = [];
+  const skipped: Array<{ id: string; name: string | null; reason: string }> = [];
+  for (const id of ids) {
+    const name = byId.get(id);
+    if (name === undefined) {
+      skipped.push({ id, name: null, reason: 'Student not found in this class.' });
+      continue;
+    }
+    const proposed = stripLeadingSerial(name);
+    if (proposed === name || proposed.trim() === '') {
+      skipped.push({ id, name, reason: 'Name is already clean.' });
+      continue;
+    }
+    try {
+      await updateStudent(db, schoolId, id, { name: proposed }, actorId);
+      renamed.push({ id, name, proposed });
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'CONFLICT') {
+        skipped.push({ id, name, reason: 'Another student already has this name.' });
+      } else {
+        throw e;
+      }
+    }
+  }
+  return { renamed, skipped };
+}
+
+/**
  * 6B: move a student between sections/classes (e.g. 5-A -> 5-B, or 5-A ->
  * 6-A). The target class must belong to the same school; roll number and
  * name must be free in the target class. Writes change_logs (class_id) +
@@ -726,7 +806,9 @@ export function rowsToImportRows(grid: string[][]): ImportRow[] {
     // name") instead of dropping it without a trace.
     const hasContent = r.some((c) => (c ?? '').trim() !== '');
     if (!hasContent) continue;
-    const name = (r[idx('name')] ?? '').trim();
+    // Dec 2026: a name column carrying its row serial ("20 Laiba Shah")
+    // must not store the serial — same strip as the OCR parsers.
+    const name = stripLeadingSerial((r[idx('name')] ?? '').trim());
     const rollRaw = (r[idx('roll_no')] ?? '').trim();
     const rollNo = rollRaw === '' ? null : Number.parseInt(rollRaw, 10);
     const cell = (h: string): string | null => {

@@ -42,6 +42,14 @@ import { ApiError } from './lib/errors';
 
 export const app = express();
 
+// Render sits behind a reverse proxy: without this, req.ip is the
+// proxy's address for EVERY request, so the per-IP rate limiter is one
+// shared bucket for all schools (Dec 2026: a busy morning + one refetch
+// loop tripped 429s for everyone). '1' trusts the single Render hop, so
+// req.ip is the real client IP from X-Forwarded-For — and login-audit
+// IPs become real client IPs too.
+app.set('trust proxy', 1);
+
 app.use(helmet());
 app.use(
   cors({

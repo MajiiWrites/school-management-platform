@@ -5,7 +5,7 @@ import { LIVE_SEARCH_DEBOUNCE_MS } from '../lib/search';
 import { useDebouncedValue } from '../lib/useDebouncedValue';
 import LiveSearchInput, { HighlightedText } from '../components/LiveSearchInput';
 import type { ClassItem, FeeRow, FeeStructure, PageResult } from '../lib/types';
-import { currentMonth, fmtPKR, monthName, todayISO } from '../lib/utils';
+import { currentMonth, displayClass, fmtPKR, monthName, todayISO } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Modal, Pager, Spinner, Tabs, useToast } from '../components/ui';
 import Tooltip from '../components/Tooltip'; // P8-TOUR: plain-word tooltips on confusing labels.
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -233,7 +233,7 @@ export default function FeesPage() {
               <option value="">All classes</option>
               {classes.map((c) => (
                 <option key={c.id} value={c.id}>
-                  Class {c.name}-{c.section}
+                  Class {displayClass(c)}
                 </option>
               ))}
             </select>
@@ -682,7 +682,7 @@ function StructureModal({
               <select className={inputCls} value={classId} onChange={(e) => setClassId(e.target.value)}>
                 {availableClasses.map((c) => (
                   <option key={c.id} value={c.id}>
-                    Class {c.name}-{c.section}
+                    Class {displayClass(c)}
                   </option>
                 ))}
               </select>

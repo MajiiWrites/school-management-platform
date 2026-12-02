@@ -7,6 +7,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api, collegeApi, ApiClientError } from '../lib/api';
 import type { ClassItem, CollegeEnrollment, CollegeGpa, PageResult, Student } from '../lib/types';
 import { formatGpa, formatPct } from '../lib/college';
+import { displayClass } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner, useToast } from '../components/ui';
 
 function errText(e: unknown): string {
@@ -160,7 +161,7 @@ export default function CollegeStudentGpaPage() {
               <option value="">Select…</option>
               {classes.map((c) => (
                 <option key={c.id} value={c.id}>
-                  Class {c.name}-{c.section}
+                  Class {displayClass(c)}
                 </option>
               ))}
             </select>
