@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createClass, listClasses, regenerateLink, revokeLink, updateClass, toPublicClass } from './service';
+import { createClass, listClasses, regenerateLink, revokeLink, updateClass, toPublicClass, setAttendanceCode, validateAttendanceCode } from './service';
 import { getLinkPage, submitAttendance, unlockAttendance } from '../attendance/service';
 import { hashToken, encryptPhone, sha256Hex } from '../../lib/crypto';
 import { todayInTz } from '../../lib/dates';
@@ -277,5 +277,39 @@ describe('Fix C — Classes page remembers links + today status', () => {
     expect(unlocked.attendance_unlocked).toBe(true);
     const resubmitted = await submitAttendance(db as any, { token: gen.token, dateOverride: today, records: [] });
     expect(resubmitted.present).toBe(2);
+  });
+});
+
+describe('attendance link code (2026-12-03)', () => {
+  it('validates: digits only, minimum 4, no maximum length', () => {
+    expect(validateAttendanceCode('4821')).toBe('4821');
+    expect(validateAttendanceCode('48210')).toBe('48210');
+    expect(validateAttendanceCode('  4821  ')).toBe('4821');
+    expect(() => validateAttendanceCode('123')).toThrow(/at least 4 digits/);
+    expect(() => validateAttendanceCode('48a1')).toThrow(/at least 4 digits/);
+    expect(() => validateAttendanceCode('')).toThrow(/at least 4 digits/);
+    expect(() => validateAttendanceCode(null)).toThrow(/at least 4 digits/);
+  });
+
+  it('stores only the hash, reports code_set, and clears cleanly', async () => {
+    const db = fakeDb() as any;
+    const set = await setAttendanceCode(db, 'school-1', 'class-1', '4821', 'admin-1');
+    expect(set.attendance_code_set).toBe(true);
+    const row = (await listClasses(db, 'school-1')).find((c: any) => c.id === 'class-1') as any;
+    expect(row.attendance_code_set).toBe(true);
+    // The public payload carries only the flag — the code (and its hash)
+    // appear nowhere in what the API returns.
+    expect(JSON.stringify(row)).not.toContain('4821');
+    const cleared = await setAttendanceCode(db, 'school-1', 'class-1', null, 'admin-1');
+    expect(cleared.attendance_code_set).toBe(false);
+    const rowAfter = (await listClasses(db, 'school-1')).find((c: any) => c.id === 'class-1') as any;
+    expect(rowAfter.attendance_code_set).toBe(false);
+  });
+
+  it('rejects a short or non-digit code without touching the class', async () => {
+    const db = fakeDb() as any;
+    await expect(setAttendanceCode(db, 'school-1', 'class-1', '12', 'admin-1')).rejects.toThrow(/at least 4 digits/);
+    const row = (await listClasses(db, 'school-1')).find((c: any) => c.id === 'class-1') as any;
+    expect(row.attendance_code_set).toBe(false);
   });
 });

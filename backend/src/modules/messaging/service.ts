@@ -73,7 +73,7 @@ export interface StudentDraftInput {
 
 export interface AttendanceRecordInput {
   studentId: string;
-  status: 'present' | 'absent';
+  status: 'present' | 'absent' | 'leave';
 }
 
 export interface DraftSkip {
@@ -370,6 +370,9 @@ export interface PendingMessage {
   studentId: string | null;
   studentName: string | null;
   parentPhoneMasked: string;
+  /** Full E.164 parent number (2026-12-03) — the school's own admin
+   * sees the same number the message goes to. Masked stays alongside. */
+  parentPhone?: string | null;
   body: string;
 }
 
@@ -433,11 +436,15 @@ export async function getPendingApproval(
       groups.set(groupId, group);
     }
     let masked = '+92 3XX XXXX???';
+    let fullPhone: string | null = null;
     try {
       const e164 = normalizePK(decryptWith(row.parentPhoneEnc, cryptoImpl));
       // lib maskPhone returns string|null (null only for nullish input, which
       // e164 cannot be here); keep the same fallback placeholder as before.
-      if (e164) masked = maskPhone(e164) ?? '+92 3XX XXXX???';
+      if (e164) {
+        fullPhone = e164;
+        masked = maskPhone(e164) ?? '+92 3XX XXXX???';
+      }
     } catch {
       // undecryptable — still list it (masked) so admin can see the problem
     }
@@ -449,6 +456,7 @@ export async function getPendingApproval(
         ? input.studentNames?.get(row.studentId) ?? null
         : null,
       parentPhoneMasked: masked,
+      parentPhone: fullPhone,
       body: row.body,
     });
     group.count += 1;
@@ -839,6 +847,7 @@ export interface WhatsAppLink {
   studentId: string | null;
   studentName: string | null;
   parentPhoneMasked: string;
+  parentPhone?: string | null;
   body: string;
   waUrl: string;
 }
@@ -1000,6 +1009,7 @@ export async function prepareWhatsAppLinks(
       studentId: row.studentId,
       studentName,
       parentPhoneMasked: masked,
+      parentPhone: e164,
       body: row.body,
       waUrl: url,
     });

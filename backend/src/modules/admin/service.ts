@@ -48,11 +48,13 @@ export async function getDashboard(db: Db, schoolId: string): Promise<Record<str
   const submittedIds = new Set(days.map((d: any) => d.classId));
   let present = 0;
   let absent = 0;
+  let leave = 0;
   if (days.length > 0) {
     const records = await db.attendanceRecord.findMany({ where: { attendanceDayId: { in: days.map((d: any) => d.id) } } });
     for (const r of records) {
       if (r.status === 'present') present += 1;
       if (r.status === 'absent') absent += 1;
+      if (r.status === 'leave') leave += 1;
     }
   }
   const teachersPresent = teacherRows.filter((r: any) => r.status === 'present').length;
@@ -75,6 +77,7 @@ export async function getDashboard(db: Db, schoolId: string): Promise<Record<str
     classes_pending: nonSchoolDay ? 0 : classes.length - submittedIds.size,
     present,
     absent,
+    leave,
     teachers_present: teachersPresent,
     teachers_absent: teachersAbsent,
     fee_collected_this_month: feeCollected,

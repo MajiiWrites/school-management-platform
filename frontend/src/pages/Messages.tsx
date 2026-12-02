@@ -341,7 +341,7 @@ export default function MessagesPage() {
                     <tr key={m.id} className="align-top hover:bg-slate-50">
                       <td className="px-4 py-2.5 capitalize">{m.type.replace('_', ' ')}</td>
                       <td className="px-4 py-2.5 font-medium">{m.student_name ?? '—'}</td>
-                      <td className="px-4 py-2.5 font-mono text-xs">{m.parent_phone_masked}</td>
+                      <td className="px-4 py-2.5 font-mono text-xs">{m.parent_phone ?? m.parent_phone_masked}</td>
                       <td className="max-w-xs px-4 py-2.5 text-xs text-slate-600">{m.body}</td>
                       <td className="px-4 py-2.5">
                         {statusBadge(m.status)}
@@ -433,7 +433,7 @@ export default function MessagesPage() {
         title="Retry this message?"
         message={
           pendingRetry
-            ? `Are you sure? This will retry sending the failed message to ${pendingRetry.student_name ?? 'this parent'} (${pendingRetry.parent_phone_masked}).`
+            ? `Are you sure? This will retry sending the failed message to ${pendingRetry.student_name ?? 'this parent'} (${pendingRetry.parent_phone ?? pendingRetry.parent_phone_masked}).`
             : ''
         }
         confirmLabel="Retry message"
@@ -486,7 +486,7 @@ function PendingGroupCard({
           <li key={m.id} className="rounded-lg border border-slate-200 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm font-medium text-slate-800">
-                {m.student} · <span className="font-mono text-xs text-slate-500">{m.parent_phone_masked}</span>
+                {m.student} · <span className="font-mono text-xs text-slate-500">{m.parent_phone ?? m.parent_phone_masked}</span>
               </p>
               <button
                 className="text-sm font-medium text-brand-700 hover:underline"

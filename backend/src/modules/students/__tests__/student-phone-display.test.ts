@@ -54,14 +54,14 @@ function row(overrides: Record<string, unknown> = {}): any {
 }
 
 describe('D2: toPublicStudent — the phone the list actually displays', () => {
-  it('round-trips the re-test number through real AES-256-GCM and returns it MASKED', () => {
+  it('round-trips the re-test number through real AES-256-GCM and returns it IN FULL to school staff (2026-12-03)', () => {
     const enc = encryptPhone(normalizePhone(MANUAL_PHONE)!);
     expect(enc).not.toContain(MANUAL_E164); // ciphertext never leaks the number
     expect(decryptPhone(enc)).toBe(MANUAL_E164);
     const pub = toPublicStudent(row({ parentPhoneEnc: enc, parentPhoneHash: sha256Hex(MANUAL_E164) }));
     expect(pub.parent_phone_masked).toBe('+92 3XX XXXX437');
-    expect(pub.parent_phone).toBe('+92 3XX XXXX437'); // masked alias the table reads
-    expect(pub.parent_phone).not.toContain('2426994');
+    expect(pub.parent_phone).toBe(MANUAL_E164); // full number for school staff (2026-12-03)
+    expect(pub.parent_phone_masked).not.toContain('2426994');
     expect(pub.parent_has_phone).toBe(true);
     expect(pub.phone_flag).toBeNull();
   });
@@ -108,8 +108,11 @@ describe('D2: phones are STORED by the write paths', () => {
     expect(saved.parentPhoneEnc).toBeTruthy();
     expect(decryptPhone(saved.parentPhoneEnc)).toBe(MANUAL_E164);
     expect(saved.parentPhoneHash).toBe(sha256Hex(MANUAL_E164));
-    // ...and the same row now displays masked in the list serializer.
-    expect(toPublicStudent({ ...row(), parentPhoneEnc: saved.parentPhoneEnc, parentPhoneHash: saved.parentPhoneHash }).parent_phone).toBe('+92 3XX XXXX437');
+    // ...and the same row now displays the FULL number in the list
+    // serializer (2026-12-03: school staff see full numbers; the masked
+    // copy stays in parent_phone_masked for Platform/change-history).
+    expect(toPublicStudent({ ...row(), parentPhoneEnc: saved.parentPhoneEnc, parentPhoneHash: saved.parentPhoneHash }).parent_phone).toBe(MANUAL_E164);
+    expect(toPublicStudent({ ...row(), parentPhoneEnc: saved.parentPhoneEnc, parentPhoneHash: saved.parentPhoneHash }).parent_phone_masked).toBe('+92 3XX XXXX437');
     expect(created).toHaveLength(1);
   });
 });
@@ -137,7 +140,7 @@ describe('D2: listStudents — duplicate flag from the returned set', () => {
     expect(byId.get('s1').phone_flag).toBe('duplicate');
     expect(byId.get('s2').phone_flag).toBe('duplicate');
     expect(byId.get('s3').phone_flag).toBeNull(); // sibling, same number, different name
-    expect(byId.get('s3').parent_phone).toBe('+92 3XX XXXX437');
+    expect(byId.get('s3').parent_phone).toBe(MANUAL_E164);
     expect(byId.get('s4').phone_flag).toBe('missing');
     expect(byId.get('s4').parent_phone).toBeNull();
   });

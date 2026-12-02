@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { getDb } from '../../lib/db';
 import { parseBody, uuidSchema, dateSchema } from '../../lib/validate';
-import { asyncHandler } from '../../lib/errors';
+import { asyncHandler, ApiError } from '../../lib/errors';
 import { authenticate } from '../../middleware/auth';
 import { requireSchool, schoolIdOf } from '../../middleware/tenant';
 import { requireAdmin } from '../../middleware/rbac';
@@ -15,12 +15,14 @@ const recordsSchema = z.object({
   records: z.array(
     z.object({
       student_id: uuidSchema,
-      status: z.enum(['present', 'absent']),
+      status: z.enum(['present', 'absent', 'leave']),
     }),
   ),
 });
 
 // --- Public teacher link (NO JWT) ------------------------------------------
+// GET without a code returns the class label + code_required only when a
+// code is set (the roster stays hidden until the code is verified).
 attendanceRouter.get(
   '/t/:token',
   publicLinkLimiter,
@@ -30,12 +32,27 @@ attendanceRouter.get(
   }),
 );
 
+// Class-code verification (2026-12-03): the teacher enters the per-class
+// code; the code travels in the POST body, never in a URL or a log.
+attendanceRouter.post(
+  '/t/:token/verify',
+  publicLinkLimiter,
+  asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({ code: z.string().min(1) }), req.body);
+    const data = await service.getLinkPage(getDb(), req.params.token, undefined, body.code);
+    if (data.code_required && !data.code_verified) {
+      throw ApiError.unauthorized('Wrong class code — ask your school admin for the attendance code.');
+    }
+    res.json({ ok: true, data });
+  }),
+);
+
 attendanceRouter.post(
   '/t/:token/submit',
   publicLinkLimiter,
   asyncHandler(async (req, res) => {
-    const body = parseBody(recordsSchema, req.body);
-    const result = await service.submitAttendance(getDb(), { token: req.params.token, records: body.records });
+    const body = parseBody(recordsSchema.extend({ code: z.string().optional() }), req.body);
+    const result = await service.submitAttendance(getDb(), { token: req.params.token, records: body.records, code: body.code });
     res.status(201).json({ ok: true, data: result });
   }),
 );

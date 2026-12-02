@@ -489,10 +489,12 @@ export class OcrService {
     }
 
     const existing = await this.db.listStudents(schoolId, classId);
-    const existingNames = new Set(existing.map((s) => normalizeName(s.name)));
+    const existingTriples = new Set(
+      existing.map((s) => `${normalizeName(s.name)}|${normalizeName(s.parent_name ?? '')}|${s.parent_phone_hash ?? ''}`),
+    );
     const existingRolls = new Set(existing.map((s) => s.roll_no).filter((r): r is number => r != null));
 
-    const seenNames = new Set<string>();
+    const seenTriples = new Set<string>();
     const seenRolls = new Set<number>();
     const toCreate: { name: string; name_ur: string | null; roll_no: number | null; parent_name: string | null; parent_name_ur: string | null; parent_phone_enc: string | null; parent_phone_hash: string | null }[] = [];
     const skipped: { row: NewStudentInput; reason: string }[] = [];
@@ -518,20 +520,22 @@ export class OcrService {
       const nameNorm = normalizeName(name);
       const roll = row.roll_no ?? null;
 
-      // R2-D (b): same rule as parseStudentList — a shared parent phone
-      // alone is NOT a duplicate (siblings share a number); only the same
-      // normalized name or the same roll number in the class counts. The
-      // old phone-alone branch silently skipped every sibling after the
-      // first at save time even when review showed no flag.
+      // Exact-triple rule (2026-12-03): skip ONLY a row that is the
+      // same student already enrolled — same name + same parent name +
+      // same parent number. Same name alone SAVES (a second Laiba Khan
+      // with a different parent/number is a different child). A shared
+      // parent phone alone never skips (siblings). Roll collisions
+      // still skip (rolls are unique per class).
+      const tripleKey = `${nameNorm}|${normalizeName(row.parent_name?.trim() ?? '')}|${phoneHash ?? ''}`;
       let reason: string | null = null;
-      if (existingNames.has(nameNorm) || seenNames.has(nameNorm)) reason = 'duplicate_name';
+      if (existingTriples.has(tripleKey) || seenTriples.has(tripleKey)) reason = 'already_enrolled';
       else if (roll !== null && (existingRolls.has(roll) || seenRolls.has(roll))) reason = 'duplicate_roll_no';
       if (reason) {
         skipped.push({ row, reason });
         continue;
       }
 
-      seenNames.add(nameNorm);
+      seenTriples.add(tripleKey);
       if (roll !== null) seenRolls.add(roll);
       // OCR uploads never populate Urdu names (2026-12-02): name_ur and
       // parent_name_ur are always null here, whatever the client sent.

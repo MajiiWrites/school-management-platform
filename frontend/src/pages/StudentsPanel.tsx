@@ -13,8 +13,10 @@ function errText(e: unknown): string {
   return e instanceof ApiClientError ? e.message : 'Could not load or save student records. Please check your connection and try again.';
 }
 
-/** The API masks phone numbers (+92 3XX XXXX123). A masked value is not a
- * real number — never send it back as an edit; treat it as "unchanged". */
+/** The API used to mask phone numbers (+92 3XX XXXX123). A masked value
+ * is not a real number — never send it back as an edit; treat it as
+ * "unchanged". Since 2026-12-03 the API returns the FULL number and
+ * this guard only protects stale/cached masked values. */
 function isMaskedPhone(v: string): boolean {
   return v.includes('X');
 }
@@ -417,7 +419,7 @@ export default function StudentsPanel({
                       </span>
                     ) : null}
                   </td>
-                  <td className="px-4 py-2.5 font-mono text-xs">{s.parent_phone_masked ?? s.parent_phone ?? '—'}</td>
+                  <td className="px-4 py-2.5 font-mono text-xs">{s.parent_phone ?? s.parent_phone_masked ?? '—'}</td>
                   <td className="px-4 py-2.5">{phoneBadge(s)}</td>
                   <td className="px-4 py-2.5 text-right">
                     {isCollege && (
@@ -670,7 +672,7 @@ function StudentForm({
   const [rollNo, setRollNo] = useState(initial?.roll_no ? String(initial.roll_no) : '');
   const [parentName, setParentName] = useState(initial?.parent_name ?? '');
   const [parentNameUr, setParentNameUr] = useState(initial?.parent_name_ur ?? '');
-  const [parentPhone, setParentPhone] = useState(initial?.parent_phone_masked ?? initial?.parent_phone ?? '');
+  const [parentPhone, setParentPhone] = useState(initial?.parent_phone ?? initial?.parent_phone_masked ?? '');
   const [optOut, setOptOut] = useState(initial?.parent_opt_out ?? false);
   // Messaging Center wiring (2026-11-20): parent email for email delivery.
   const [parentEmail, setParentEmail] = useState(initial?.parent_email ?? '');
@@ -682,14 +684,44 @@ function StudentForm({
   const [address, setAddress] = useState(initial?.address ?? '');
   const [admissionDate, setAdmissionDate] = useState(initial?.admission_date ?? '');
   const [parent2Name, setParent2Name] = useState(initial?.parent2_name ?? '');
-  const [parent2Phone, setParent2Phone] = useState(initial?.parent2_phone_masked ?? '');
+  const [parent2Phone, setParent2Phone] = useState(initial?.parent2_phone ?? initial?.parent2_phone_masked ?? '');
   const [parent2OptOut, setParent2OptOut] = useState(initial?.parent2_opt_out ?? false);
   const [status, setStatus] = useState(initial?.status ?? 'active');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  // Exact-duplicate warning (2026-12-03): same name + same parent name +
+  // same parent number already enrolled somewhere in this school. The
+  // admin sees this pop and chooses: go back, or add anyway.
+  const [duplicateMatch, setDuplicateMatch] = useState<{ name: string } | null>(null);
+  const [confirmingDuplicate, setConfirmingDuplicate] = useState(false);
+  const [allowDuplicate, setAllowDuplicate] = useState(false);
 
-  const submit = (e: FormEvent) => {
+  const checkDuplicate = async (): Promise<boolean> => {
+    if (!name.trim()) return false;
+    const phone = parentPhone.trim();
+    const params = new URLSearchParams({
+      name: name.trim(),
+      parent_name: parentName.trim(),
+      ...(phone && !isMaskedPhone(phone) ? { parent_phone: phone } : {}),
+      ...(initial ? { exclude_id: initial.id } : {}),
+    });
+    try {
+      const res = await api<{ matches: Array<{ name: string }> }>(
+        `/classes/${classId}/students/duplicate-check?${params.toString()}`,
+      );
+      if (res.matches.length > 0) {
+        setDuplicateMatch({ name: res.matches[0].name });
+        return true;
+      }
+    } catch {
+      // Check failed (offline etc.) — fall through; the server still
+      // guards the save with EXACT_DUPLICATE and the form surfaces it.
+    }
+    return false;
+  };
+
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
     const phone = parentPhone.trim();
@@ -708,6 +740,10 @@ function StudentForm({
     }
     if (parentEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(parentEmail.trim())) {
       setError('Parent email looks invalid — use an address like father@example.com.');
+      return;
+    }
+    if (!allowDuplicate && (await checkDuplicate())) {
+      setConfirmingDuplicate(true);
       return;
     }
     setConfirming(true);
@@ -736,6 +772,7 @@ function StudentForm({
         parent2_name: parent2Name.trim() || undefined,
         parent2_phone: parent2Phone.trim() && !isMaskedPhone(parent2Phone.trim()) ? parent2Phone.trim() : undefined,
         parent2_opt_out: parent2OptOut,
+        allow_exact_duplicate: allowDuplicate || undefined,
       };
       if (initial) body.status = status;
       let saved: Student;
@@ -746,6 +783,14 @@ function StudentForm({
       }
       onSaved(saved);
     } catch (err) {
+      // Server-side exact-duplicate guard (e.g. the pre-check raced a
+      // concurrent save): show the same "already enrolled" pop instead
+      // of a bare error, so the admin can still choose "add anyway".
+      if (err instanceof ApiClientError && err.code === 'EXACT_DUPLICATE') {
+        setDuplicateMatch({ name: name.trim() });
+        setConfirmingDuplicate(true);
+        return;
+      }
       setError(errText(err));
     } finally {
       setBusy(false);
@@ -850,6 +895,21 @@ function StudentForm({
         busy={busy}
         onConfirm={doSave}
         onCancel={() => setConfirming(false)}
+      />
+      <ConfirmDialog
+        open={confirmingDuplicate}
+        title="Already enrolled?"
+        message={`A student named "${duplicateMatch?.name ?? name.trim()}" with the same parent name and parent number is already enrolled in this school. Add anyway only if this is a genuinely separate enrolment — otherwise go back and check the existing record first.`}
+        confirmLabel={initial ? 'Save anyway' : 'Add anyway'}
+        cancelLabel="Go back"
+        tone="danger"
+        busy={busy}
+        onConfirm={() => {
+          setConfirmingDuplicate(false);
+          setAllowDuplicate(true);
+          setConfirming(true);
+        }}
+        onCancel={() => setConfirmingDuplicate(false)}
       />
     </Modal>
   );

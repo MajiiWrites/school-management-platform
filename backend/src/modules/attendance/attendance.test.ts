@@ -6,7 +6,7 @@ import { hashToken, encryptPhone, sha256Hex } from '../../lib/crypto';
  * In-memory fake of the Db surface the attendance service uses.
  * Dates used: 2026-11-09 (Monday), 2026-11-08 (Sunday), 2026-11-10 (Tuesday, holiday in one test).
  */
-function fakeDb(opts: { revoked?: boolean; expired?: boolean; optOut?: boolean } = {}) {
+function fakeDb(opts: { revoked?: boolean; expired?: boolean; optOut?: boolean; code?: boolean } = {}) {
   const classes: any[] = [
     {
       id: 'class-1',
@@ -17,6 +17,9 @@ function fakeDb(opts: { revoked?: boolean; expired?: boolean; optOut?: boolean }
       attendanceTokenHash: hashToken('valid-token'),
       tokenExpiresAt: opts.expired ? new Date('2020-01-01') : null,
       tokenRevoked: opts.revoked ?? false,
+      // Attendance code (2026-12-03): when opts.code, the class code is
+      // '4821' — only its hash lives on the row, like production.
+      attendanceCodeHash: opts.code ? sha256Hex('4821') : null,
     },
   ];
   const schools: any[] = [{ id: 'school-1', name: 'Demo Public School', timezone: 'Asia/Karachi', settings: {} }];
@@ -221,6 +224,60 @@ describe('submitAttendance rules', () => {
     expect(result.messages_drafted).toBe(0);
     expect(db.__queue).toHaveLength(0);
     expect(db.__notifications).toHaveLength(0);
+  });
+
+  // Leave (2026-12-03): an approved absence counts as leave, drafts NO
+  // absent message, and the day still locks normally.
+  it('counts leave, drafts no message for the leave student', async () => {
+    const db = fakeDb();
+    const result = await submitAttendance(db as any, {
+      token: 'valid-token',
+      dateOverride: '2026-11-09',
+      records: [
+        { student_id: 'stu-1', status: 'leave' },
+        { student_id: 'stu-2', status: 'absent' },
+      ],
+    });
+    expect(result.leave).toBe(1);
+    expect(result.present).toBe(0);
+    expect(result.absent).toBe(1);
+    expect(result.messages_drafted).toBe(1);
+    expect(db.__queue).toHaveLength(1);
+    expect(db.__queue[0].dedupeKey).toBe('absent:stu-2:2026-11-09');
+    expect(db.__records.find((r: any) => r.studentId === 'stu-1').status).toBe('leave');
+  });
+});
+
+describe('attendance link code (2026-12-03)', () => {
+  it('withholds the roster until the correct code is given', async () => {
+    const db = fakeDb({ code: true });
+    const gated = await getLinkPage(db as any, 'valid-token');
+    expect(gated.code_required).toBe(true);
+    expect((gated.students as any[])).toHaveLength(0);
+    const wrong = await getLinkPage(db as any, 'valid-token', undefined, '0000');
+    expect((wrong.students as any[])).toHaveLength(0);
+    const open = await getLinkPage(db as any, 'valid-token', undefined, '4821');
+    expect(open.code_verified).toBe(true);
+    expect((open.students as any[])).toHaveLength(2);
+  });
+
+  it('opens the roster without a code when no code is set', async () => {
+    const db = fakeDb();
+    const page = await getLinkPage(db as any, 'valid-token');
+    expect(page.code_required).toBe(false);
+    expect((page.students as any[])).toHaveLength(2);
+  });
+
+  it('rejects a submit without the code and accepts it with the code', async () => {
+    const db = fakeDb({ code: true });
+    await expect(
+      submitAttendance(db as any, { token: 'valid-token', dateOverride: '2026-11-09', records: [] }),
+    ).rejects.toMatchObject({ code: 'UNAUTHORIZED' } as any);
+    await expect(
+      submitAttendance(db as any, { token: 'valid-token', dateOverride: '2026-11-09', records: [], code: '9999' }),
+    ).rejects.toMatchObject({ code: 'UNAUTHORIZED' } as any);
+    const result = await submitAttendance(db as any, { token: 'valid-token', dateOverride: '2026-11-09', records: [], code: '4821' });
+    expect(result.present).toBe(2);
   });
 });
 

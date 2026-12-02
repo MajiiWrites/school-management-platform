@@ -178,6 +178,43 @@ function ClassCard({
   const [busy, setBusy] = useState(false);
   const [unlockBusy, setUnlockBusy] = useState(false);
   const [confirmKind, setConfirmKind] = useState<'regen' | 'revoke' | 'unlock' | null>(null);
+  // Attendance code (2026-12-03): per-class, admin-set, digits only,
+  // minimum 4 digits, no maximum length. Kept in card-local state so
+  // the code value itself never lives in the shared class list.
+  const [codeSet, setCodeSet] = useState(Boolean(c.attendance_code_set));
+  const [showCodeForm, setShowCodeForm] = useState(false);
+  const [codeValue, setCodeValue] = useState('');
+  const [codeBusy, setCodeBusy] = useState(false);
+  const [codeError, setCodeError] = useState('');
+
+  useEffect(() => {
+    setCodeSet(Boolean(c.attendance_code_set));
+  }, [c.attendance_code_set]);
+
+  const saveCode = async (remove: boolean) => {
+    const value = remove ? null : codeValue.trim();
+    if (!remove && !/^\d{4,}$/.test(value ?? '')) {
+      setCodeError('Code must be at least 4 digits (numbers only, no maximum length).');
+      return;
+    }
+    setCodeBusy(true);
+    setCodeError('');
+    try {
+      const d = await api<{ attendance_code_set: boolean }>(`/classes/${c.id}/attendance-code`, {
+        method: 'PATCH',
+        body: { code: value },
+      });
+      setCodeSet(d.attendance_code_set);
+      setShowCodeForm(false);
+      setCodeValue('');
+      push('success', remove ? 'Attendance code removed — the link opens without a code again.' : 'Attendance code set. Share it with this class teacher only.');
+      onChanged();
+    } catch (e) {
+      setCodeError(errText(e));
+    } finally {
+      setCodeBusy(false);
+    }
+  };
 
   // Fix C (Phase 9): the card used to keep the link only in local state,
   // initialised once from props — after a reload the API never sent the
@@ -259,6 +296,7 @@ function ClassCard({
       {c.submitted_today && (
         <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">
           Absent today: {c.absent_today ?? 0} student{(c.absent_today ?? 0) === 1 ? '' : 's'}
+          {(c.leave_today ?? 0) > 0 ? ` · On leave: ${c.leave_today}` : ''}
         </p>
       )}
 
@@ -310,6 +348,59 @@ function ClassCard({
           <Button variant="secondary" disabled={busy} onClick={() => setConfirmKind('regen')}>
             Generate attendance link
           </Button>
+        )}
+      </div>
+
+      <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Attendance code</p>
+          {codeSet ? <Badge tone="green">Code set</Badge> : <Badge tone="slate">No code</Badge>}
+        </div>
+        <p className="text-sm text-slate-600">
+          {codeSet
+            ? 'The teacher must enter this class code every time they open the attendance link. Only share it with this class teacher.'
+            : 'No code set — the link opens without a code. Set one so only this class teacher can mark attendance.'}
+        </p>
+        {showCodeForm ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void saveCode(false);
+            }}
+            className="space-y-2"
+          >
+            <Field label="New code (digits only, minimum 4 digits, no maximum length)">
+              <input
+                className={inputCls}
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="e.g. 4821"
+                value={codeValue}
+                onChange={(e) => setCodeValue(e.target.value.replace(/\D/g, ''))}
+                autoFocus
+              />
+            </Field>
+            {codeError && <p className="text-sm text-red-600">{codeError}</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={codeBusy || codeValue.trim().length < 4}>
+                {codeBusy ? 'Saving…' : 'Set code'}
+              </Button>
+              <Button variant="secondary" disabled={codeBusy} onClick={() => { setShowCodeForm(false); setCodeValue(''); setCodeError(''); }}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" disabled={busy} onClick={() => { setCodeError(''); setShowCodeForm(true); }}>
+              {codeSet ? 'Change code' : 'Set code'}
+            </Button>
+            {codeSet && (
+              <Button variant="ghost" disabled={codeBusy} onClick={() => void saveCode(true)}>
+                Remove code
+              </Button>
+            )}
+          </div>
         )}
       </div>
       <ConfirmDialog

@@ -6,7 +6,10 @@ import { config } from '../config';
  * - PK numbers normalize to E.164: +92 + 10 digits (mobile, starts with 3).
  * - *_phone_enc is AES-256-GCM, key from PHONE_ENC_KEY (32 bytes base64).
  * - parent_phone_hash = SHA-256 of the normalized number (duplicate detection only).
- * - Full numbers are NEVER logged or returned; use maskPhone().
+ * - Full numbers are NEVER logged. They ARE returned to the school's own
+ *   authenticated staff (toPublicStudent, 2026-12-03) and stay masked in
+ *   the Platform admin browser, change history and audit logs; use
+ *   maskPhone() for those surfaces.
  */
 
 const E164_PK = /^\+92(3\d{9})$/;

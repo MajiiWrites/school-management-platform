@@ -13,8 +13,9 @@ interface AttendanceRow {
   student?: string;
   present: number;
   absent: number;
+  leave: number;
   total: number;
-  /** Attendance % from the API when present (present / (present + absent)). */
+  /** Attendance % from the API when present (present / (present + absent), leave excluded). */
   rate?: number | null;
 }
 
@@ -27,11 +28,13 @@ function num(v: unknown): number {
 function toAttendanceRow(r: Record<string, unknown>, studentName?: string): AttendanceRow {
   const present = num(r.present);
   const absent = num(r.absent);
+  const leave = num(r.leave);
   return {
     class: typeof r.display_name === 'string' ? r.display_name : undefined,
     student: studentName,
     present,
     absent,
+    leave,
     total: present + absent,
     rate: typeof r.attendance_rate === 'number' ? r.attendance_rate : null,
   };
@@ -378,6 +381,7 @@ export default function ReportsPage() {
                 {tab !== 'daily' && <th className="px-4 py-3">Class</th>}
                 <th className="px-4 py-3">Present</th>
                 <th className="px-4 py-3">Absent</th>
+                <th className="px-4 py-3">Leave</th>
                 <th className="px-4 py-3">Total</th>
                 <th className="px-4 py-3">Attendance %</th>
               </tr>
@@ -389,6 +393,7 @@ export default function ReportsPage() {
                   {tab !== 'daily' && <td className="px-4 py-2.5">{r.class ?? '—'}</td>}
                   <td className="px-4 py-2.5">{r.present}</td>
                   <td className="px-4 py-2.5">{r.absent}</td>
+                  <td className="px-4 py-2.5">{r.leave}</td>
                   <td className="px-4 py-2.5">{r.total}</td>
                   <td className="px-4 py-2.5">{r.rate != null ? `${r.rate}%` : r.total > 0 ? `${Math.round((r.present / r.total) * 100)}%` : '—'}</td>                </tr>
               ))}

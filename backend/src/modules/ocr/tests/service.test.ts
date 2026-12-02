@@ -87,7 +87,7 @@ test('confirmRows saves new students, skips duplicates + invalid phones, writes 
   // Seed an upload row first
   const up = await db.createUpload({ school_id: 'school-1', class_id: 'class-1', file_path: '/tmp/x.png' });
   const res = await svc.confirmRows('school-1', 'class-1', up.id, 'admin-1', [
-    { name: 'Ahmed Raza', roll_no: 1, parent_phone: '0301-2345678' }, // duplicate name
+    { name: 'Ahmed Raza', roll_no: 1, parent_phone: '0301-2345678' }, // exact triple vs seeded student — skipped
     { name: 'Fatima Khan', roll_no: 2, parent_phone: '0322-7654321' }, // ok
     { name: 'Bad Phone', roll_no: 3, parent_phone: '051-1234567' }, // invalid phone
     { name: '  ', roll_no: 4 }, // empty name

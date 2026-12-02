@@ -46,12 +46,12 @@ const studentSchema = z.object({
   parent2_name: z.string().max(120).optional().nullable(),
   parent2_phone: z.string().optional().nullable(),
   parent2_opt_out: z.boolean().optional(),
+  allow_exact_duplicate: z.boolean().optional(),
 });
 const studentPatchSchema = studentSchema.partial().extend({
   status: z.enum(['active', 'left', 'struck_off', 'graduated']).optional(),
   class_id: uuidSchema.optional(),
-});
-const parentSchema = z.object({
+});const parentSchema = z.object({
   parent_name: z.string().max(120).optional().nullable(),
   parent_name_ur: z.string().max(120).optional().nullable(),
   parent_phone: z.string().optional().nullable(),
@@ -108,6 +108,26 @@ studentsRouter.post(
       req.body,
     );
     const result = await service.cleanupSerialNames(getDb(), schoolIdOf(req), id, body.ids, req.user!.sub);
+    res.json({ ok: true, data: result });
+  }),
+);
+
+// --- Exact-duplicate check (2026-12-03): the manual add/edit form calls
+// this as the admin types/saves, so an exact triple match (same name +
+// same parent name + same parent number, school-wide) pops a warning
+// BEFORE the save. Same name alone returns no matches.
+studentsRouter.get(
+  '/classes/:id/students/duplicate-check',
+  asyncHandler(async (req, res) => {
+    const { id } = parseBody(classIdParams, req.params);
+    await service.listStudents(getDb(), schoolIdOf(req), id, { page: '1', limit: '1' });
+    const q = req.query as Record<string, unknown>;
+    const result = await service.checkExactDuplicate(getDb(), schoolIdOf(req), {
+      name: String(q.name ?? ''),
+      parent_name: q.parent_name ? String(q.parent_name) : null,
+      parent_phone: q.parent_phone ? String(q.parent_phone) : null,
+      exclude_id: q.exclude_id ? String(q.exclude_id) : undefined,
+    });
     res.json({ ok: true, data: result });
   }),
 );

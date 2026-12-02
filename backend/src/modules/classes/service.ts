@@ -25,6 +25,7 @@ export interface TodayStatus {
   submitted: boolean;
   absent: number;
   present: number;
+  leave: number;
   unlocked: boolean;
 }
 
@@ -52,6 +53,8 @@ export function toPublicClass(c: any, studentCount?: number, today?: TodayStatus
     teacher_phone_masked: c.teacherPhoneEnc ? maskPhone(decryptPhone(c.teacherPhoneEnc)) : null,
     attendance_link: attendanceLink,
     attendance_link_active: Boolean(c.attendanceTokenHash) && !c.tokenRevoked,
+    // Code presence only — the code/hash itself is never exposed.
+    attendance_code_set: Boolean(c.attendanceCodeHash),
     token_expires_at: c.tokenExpiresAt ?? null,
     student_count: studentCount ?? undefined,
     // Fix C (Phase 9): today's submission state used to be absent from this
@@ -73,7 +76,7 @@ async function getTodayStatuses(db: Db, schoolId: string): Promise<{ date: strin
   const days = await db.attendanceDay.findMany({ where: { schoolId: schoolId, date: dateOnly(date) } });
   const byClass = new Map<string, TodayStatus>();
   const dayIds: string[] = days.map((d: any) => d.id);
-  const countsByDay = new Map<string, { absent: number; present: number }>();
+  const countsByDay = new Map<string, { absent: number; present: number; leave: number }>();
   if (dayIds.length > 0) {
     const grouped = await db.attendanceRecord.groupBy({
       by: ['attendanceDayId', 'status'],
@@ -81,15 +84,16 @@ async function getTodayStatuses(db: Db, schoolId: string): Promise<{ date: strin
       _count: { _all: true },
     });
     for (const g of grouped as any[]) {
-      const entry = countsByDay.get(g.attendanceDayId) ?? { absent: 0, present: 0 };
+      const entry = countsByDay.get(g.attendanceDayId) ?? { absent: 0, present: 0, leave: 0 };
       if (g.status === 'absent') entry.absent = g._count._all;
       if (g.status === 'present') entry.present = g._count._all;
+      if (g.status === 'leave') entry.leave = g._count._all;
       countsByDay.set(g.attendanceDayId, entry);
     }
   }
   for (const d of days as any[]) {
-    const counts = countsByDay.get(d.id) ?? { absent: 0, present: 0 };
-    byClass.set(d.classId, { date, submitted: true, absent: counts.absent, present: counts.present, unlocked: Boolean(d.unlocked) });
+    const counts = countsByDay.get(d.id) ?? { absent: 0, present: 0, leave: 0 };
+    byClass.set(d.classId, { date, submitted: true, absent: counts.absent, present: counts.present, leave: counts.leave, unlocked: Boolean(d.unlocked) });
   }
   return { date, byClass };
 }
@@ -175,7 +179,7 @@ export async function listClasses(db: Db, schoolId: string): Promise<Record<stri
   const counts = await db.student.groupBy({ by: ['classId'], where: { schoolId: schoolId, deletedAt: null }, _count: { _all: true } });
   const countByClass = new Map<string, number>(counts.map((c: any) => [c.classId, c._count._all]));
   const today = await getTodayStatuses(db, schoolId);
-  const fallback = (id: string): TodayStatus => today.byClass.get(id) ?? { date: today.date, submitted: false, absent: 0, present: 0, unlocked: false };
+  const fallback = (id: string): TodayStatus => today.byClass.get(id) ?? { date: today.date, submitted: false, absent: 0, present: 0, leave: 0, unlocked: false };
   return classes.map((c: any) => toPublicClass(c, countByClass.get(c.id) ?? 0, fallback(c.id)));
 }
 
@@ -184,7 +188,7 @@ export async function getClass(db: Db, schoolId: string, id: string): Promise<an
   if (!c) throw ApiError.notFound('Class not found');
   const count = await db.student.count({ where: { classId: id, schoolId: schoolId, deletedAt: null } });
   const today = await getTodayStatuses(db, schoolId);
-  return toPublicClass(c, count, today.byClass.get(id) ?? { date: today.date, submitted: false, absent: 0, present: 0, unlocked: false });
+  return toPublicClass(c, count, today.byClass.get(id) ?? { date: today.date, submitted: false, absent: 0, present: 0, leave: 0, unlocked: false });
 }
 
 export async function updateClass(db: Db, schoolId: string, id: string, patch: Partial<ClassInput>, actorId?: string): Promise<any> {
@@ -229,6 +233,49 @@ export async function deleteClass(db: Db, schoolId: string, id: string, actorId?
   if (students > 0) throw ApiError.conflict('Cannot delete a class that has students. Move or remove the students first.');
   await softDeleteEntity(db, { schoolId, entity: 'class', entityId: id, deletedBy: actorId ?? null });
   await writeAudit(db, { schoolId, actorId: actorId ?? null, actorType: 'user', action: 'class.delete', entity: 'class', entityId: id, details: { name: existing.name, section: existing.section, soft_deleted: true } });
+}
+
+/** Validate an attendance link code: digits only, at least 4 digits, no
+ * maximum length (admin's spec, 2026-12-03). Returns the trimmed code. */
+export function validateAttendanceCode(code: unknown): string {
+  const c = typeof code === 'string' ? code.trim() : '';
+  if (!/^\d{4,}$/.test(c)) {
+    throw ApiError.validation('Attendance code must be at least 4 digits (numbers only, no maximum length).');
+  }
+  return c;
+}
+
+/** Set (or clear, with null) a class's attendance link code. Only the
+ * SHA-256 hash is stored; the code itself is never logged or returned.
+ * Clearing the code returns the link to its old behaviour (no code gate). */
+export async function setAttendanceCode(
+  db: Db,
+  schoolId: string,
+  id: string,
+  code: string | null,
+  actorId: string,
+): Promise<{ attendance_code_set: boolean }> {
+  const existing = await db.class.findFirst({ where: { id, schoolId: schoolId, deletedAt: null } });
+  if (!existing) throw ApiError.notFound('Class not found');
+  const hash = code === null ? null : sha256Hex(validateAttendanceCode(code));
+  await db.class.update({ where: { id }, data: { attendanceCodeHash: hash } });
+  await writeChangeLogs(db, {
+    schoolId,
+    actorId,
+    entity: 'class',
+    entityId: id,
+    before: {},
+    after: { attendance_code: code === null ? 'removed' : 'set' },
+  });
+  await writeAudit(db, {
+    schoolId,
+    actorId,
+    actorType: 'user',
+    action: code === null ? 'class.attendance_code_removed' : 'class.attendance_code_set',
+    entity: 'class',
+    entityId: id,
+  });
+  return { attendance_code_set: hash !== null };
 }
 
 /** Generate a fresh tokenized attendance link. Only the hash is stored; the raw token is returned once. */

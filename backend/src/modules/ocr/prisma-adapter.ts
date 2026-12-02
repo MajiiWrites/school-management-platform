@@ -17,8 +17,8 @@ export interface PrismaLike {
   student: {
     findMany(args: {
       where: { schoolId: string; classId: string; deletedAt: null };
-      select: { name: true; rollNo: true; parentPhoneHash: true };
-    }): Promise<{ name: string; rollNo: number | null; parentPhoneHash: string | null }[]>;
+      select: { name: true; rollNo: true; parentName: true; parentPhoneHash: true };
+    }): Promise<{ name: string; rollNo: number | null; parentName: string | null; parentPhoneHash: string | null }[]>;
     createMany(args: {
       data: {
         schoolId: string;
@@ -85,9 +85,9 @@ export function prismaOcrDb(prisma: PrismaLike): OcrDb {
       // list query filters deletedAt: null (schema comment on Student).
       const rows = await prisma.student.findMany({
         where: { schoolId, classId, deletedAt: null },
-        select: { name: true, rollNo: true, parentPhoneHash: true },
+        select: { name: true, rollNo: true, parentName: true, parentPhoneHash: true },
       });
-      return rows.map((r) => ({ name: r.name, roll_no: r.rollNo, parent_phone_hash: r.parentPhoneHash }));
+      return rows.map((r) => ({ name: r.name, roll_no: r.rollNo, parent_name: r.parentName, parent_phone_hash: r.parentPhoneHash }));
     },
     async createUpload(data) {
       return prisma.ocrUpload.create({

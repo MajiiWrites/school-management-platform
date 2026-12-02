@@ -4,6 +4,7 @@ export type ErrorCode =
   | 'FORBIDDEN'
   | 'NOT_FOUND'
   | 'CONFLICT'
+  | 'EXACT_DUPLICATE'
   | 'RATE_LIMITED'
   | 'SESSION_EXPIRED'
   | 'EMAIL_NOT_VERIFIED'
@@ -18,6 +19,7 @@ const STATUS: Record<ErrorCode, number> = {
   FORBIDDEN: 403,
   NOT_FOUND: 404,
   CONFLICT: 409,
+  EXACT_DUPLICATE: 409,
   RATE_LIMITED: 429,
   SESSION_EXPIRED: 401,
   EMAIL_NOT_VERIFIED: 403,
@@ -52,6 +54,14 @@ export class ApiError extends Error {
   }
   static conflict(message: string): ApiError {
     return new ApiError('CONFLICT', message);
+  }
+  /** Exact-duplicate guard (2026-12-03): the same student (same name +
+   * same parent name + same parent number) is already enrolled in this
+   * school. The frontend shows the "already enrolled" pop and may retry
+   * with allow_exact_duplicate=true. Same-name students who differ in
+   * parent name or number are NOT duplicates and never hit this. */
+  static exactDuplicate(message: string): ApiError {
+    return new ApiError('EXACT_DUPLICATE', message);
   }
   /** 6D: refresh token presented after the school's idle timeout. The
    * frontend treats this code as "session expired — sign in again". */

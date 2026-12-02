@@ -12,6 +12,7 @@ import {
   tableRowsToText,
 } from '../table.js';
 import type { OcrWord } from '../ocr-engine.js';
+import { hashPhone } from '../phone.js';
 
 function w(text: string, left: number, top: number, width = 70, height = 24, conf = 96): OcrWord {
   return { text, conf, left, top, width, height, line: 0 };
@@ -150,11 +151,19 @@ test('parseTableWords: title row above the header is skipped', () => {
   assert.equal(res.rows[0]!.name, 'Ahmed Khan');
 });
 
-test('parseTableWords flags duplicates against existing students', () => {
-  const res = parseTableWords([...HEADER, ...ROW1, ...ROW2], [{ name: 'Ahmed Khan' }]);
+test('parseTableWords flags only the exact triple against existing students', () => {
+  const res = parseTableWords([...HEADER, ...ROW1, ...ROW2], [
+    { name: 'Ahmed Khan', parent_name: 'Imran Khan', parent_phone_hash: hashPhone('+923001234501') },
+  ]);
   assert.equal(res.rows[0]!.duplicate, true);
-  assert.equal(res.rows[0]!.duplicate_reason, 'duplicate_name');
+  assert.equal(res.rows[0]!.duplicate_reason, 'already_enrolled');
   assert.equal(res.rows[1]!.duplicate, false);
+});
+
+test('parseTableWords does not flag the same name with a different parent number', () => {
+  const res = parseTableWords([...HEADER, ...ROW1, ...ROW2], [{ name: 'Ahmed Khan' }]);
+  assert.equal(res.rows[0]!.duplicate, false);
+  assert.equal(res.rows[0]!.duplicate_reason, null);
 });
 
 test('pipe format round-trips: tableRowsToText -> parseTableTextLines', () => {

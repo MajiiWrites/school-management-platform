@@ -1,7 +1,7 @@
 // Shared types — mirror contracts/API.md + contracts/SCHEMA.md (CONTRACT v1.0)
 
 export type Role = 'admin' | 'clerk' | 'principal' | 'platform_admin';
-export type AttendanceStatus = 'present' | 'absent';
+export type AttendanceStatus = 'present' | 'absent' | 'leave';
 export type TeacherStatus = 'present' | 'absent';
 export type FeeStatus = 'unpaid' | 'partial' | 'paid';
 export type MessageStatus = 'queued' | 'sent' | 'failed' | 'cancelled';
@@ -59,6 +59,7 @@ export interface DashboardData {
   classes_pending: number;
   present: number;
   absent: number;
+  leave?: number;
   teachers_present: number;
   teachers_absent: number;
   fee_collected_this_month: number;
@@ -92,11 +93,16 @@ export interface ClassItem {
   submitted_today?: boolean;
   absent_today?: number;
   present_today?: number;
+  leave_today?: number;
   attendance_link?: string | null;
   /** True when a valid (unrevoked, unexpired) link exists — even for links
    * created before the encrypted-token column, whose URL is unrecoverable. */
   attendance_link_active?: boolean;
   token_expires_at?: string | null;
+  /** True when the admin has set an attendance code for this class
+   * (2026-12-03) — the teacher must enter it to open the link. The code
+   * itself is never returned. */
+  attendance_code_set?: boolean;
   /** School-local date the submitted_* counts refer to (for the unlock call). */
   attendance_date?: string | null;
   /** True when today's submission was unlocked by an admin (re-submit open). */
@@ -113,7 +119,7 @@ export interface Student {
   name_ur?: string | null;
   parent_name?: string | null;
   parent_name_ur?: string | null;
-  parent_phone?: string | null; // masked in responses
+  parent_phone?: string | null; // FULL E.164 in school responses (2026-12-03); masked copy in parent_phone_masked
   parent_phone_masked?: string | null;
   parent_has_phone?: boolean;
   parent_opt_out?: boolean;
@@ -128,6 +134,7 @@ export interface Student {
   address?: string | null;
   admission_date?: string | null;
   parent2_name?: string | null;
+  parent2_phone?: string | null;
   parent2_phone_masked?: string | null;
   parent2_opt_out?: boolean;
   id_card_issued_at?: string | null;
@@ -178,7 +185,7 @@ export interface OcrRow {
   parent_name?: string | null;
   parent_phone?: string;
   duplicate?: boolean;
-  /** Why the row was flagged: 'duplicate_name' | 'duplicate_roll_no' (R2-D: 'duplicate_phone' no longer occurs). */
+  /** Why the row was flagged: 'already_enrolled' (same name + parent + number) | 'duplicate_roll_no'. */
   duplicate_reason?: string | null;
 }
 
@@ -197,7 +204,12 @@ export interface TeacherLinkData {
   class: { id: string; name: string; section: string; display_name?: string; teacher_name?: string };
   date: string;
   students: { id: string; name: string; roll_no: number | null; status?: AttendanceStatus }[];
-  already_submitted: boolean;
+  already_submitted?: boolean;
+  /** Class attendance code (2026-12-03): when true the roster is hidden
+   * until the teacher enters the code the admin set for this class. */
+  code_required?: boolean;
+  code_verified?: boolean;
+  non_school_day?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -216,7 +228,7 @@ export interface ParentPortalData {
     roll_no: number | null;
     admission_no?: string | null;
   };
-  attendance: { date: string; status: 'present' | 'absent' | null }[];
+  attendance: { date: string; status: 'present' | 'absent' | 'leave' | null }[];
   results: {
     id: string;
     exam_name: string;
@@ -337,6 +349,7 @@ export interface PendingMessage {
   id: string;
   student: string;
   parent_phone_masked: string;
+  parent_phone?: string | null;
   body: string;
   dedupe_key: string;
 }
@@ -355,6 +368,7 @@ export interface MessageLogItem {
   type: MessageType;
   student_name?: string | null;
   parent_phone_masked: string;
+  parent_phone?: string | null;
   body: string;
   status: MessageStatus;
   created_at: string;

@@ -125,6 +125,8 @@ function AttendanceTab({ data }: { data: ParentPortalData }) {
             <Badge tone="green">Present</Badge>
           ) : a.status === 'absent' ? (
             <Badge tone="red">Absent</Badge>
+          ) : a.status === 'leave' ? (
+            <Badge tone="amber">On leave</Badge>
           ) : (
             <Badge tone="slate">Not marked</Badge>
           )}

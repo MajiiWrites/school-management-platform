@@ -9,7 +9,7 @@ import {
   extractRollNo,
   extractUrduName,
 } from '../parser.js';
-import { normalizePkPhone, maskPhone, normalizeName } from '../phone.js';
+import { normalizePkPhone, maskPhone, normalizeName, hashPhone } from '../phone.js';
 
 // --- phone normalization ---
 test('normalizePkPhone accepts 03XX, +92, 92 and bare 3XX forms', () => {
@@ -122,26 +122,38 @@ test('parseLine: header and blank lines return null', () => {
   assert.equal(parseLine('---'), null);
 });
 
-// --- duplicate flagging ---
-test('parseStudentList flags duplicates vs existing students (name + phone + roll)', () => {
+// --- duplicate flagging (exact-triple rule, 2026-12-03) ---
+test('parseStudentList flags only the exact triple vs existing students (name + parent + phone)', () => {
   const existing = [
-    { name: 'Ahmed Raza', roll_no: 1, parent_phone_hash: 'deadbeef' },
-    { name: 'Bilal Ahmed', roll_no: 3, parent_phone_hash: null },
+    { name: 'Ahmed Raza', roll_no: 1, parent_name: null, parent_phone_hash: hashPhone('+923012345678') },
+    { name: 'Bilal Ahmed', roll_no: 3, parent_name: null, parent_phone_hash: null },
   ];
   const rows = parseStudentList(
     '1. Ahmed Raza 0301-2345678\n2. Fatima Khan\n3. Bilal Ahmed\n4. Bilal Ahmed\n5. Hassan Ali 0301-2345678',
     existing,
   );
   assert.equal(rows.length, 5);
-  assert.equal(rows[0].duplicate, true); // same name as existing
-  assert.equal(rows[0].duplicate_reason, 'duplicate_name');
+  // Same name + same phone, and no parent name on either side: the
+  // parent-name part of the triple is empty on both, so it matches.
+  assert.equal(rows[0].duplicate, true);
+  assert.equal(rows[0].duplicate_reason, 'already_enrolled');
   assert.equal(rows[1].duplicate, false);
-  assert.equal(rows[2].duplicate, true); // same name as existing
-  assert.equal(rows[3].duplicate, true); // same name within the list
-  // R2-D (b): same parent phone with a DIFFERENT name is a sibling, not a
-  // duplicate — phone alone never flags (matches findDuplicate + CSV import).
+  // No phone, no parent name, same name: triple matches on all three.
+  assert.equal(rows[2].duplicate, true);
+  assert.equal(rows[2].duplicate_reason, 'already_enrolled');
+  assert.equal(rows[3].duplicate, true); // same triple again within the list
+  // Same parent phone with a DIFFERENT name is a sibling, not a duplicate.
   assert.equal(rows[4].duplicate, false);
   assert.equal(rows[4].duplicate_reason, null);
+});
+
+test('parseStudentList does NOT flag the same name with a different parent number', () => {
+  const existing = [
+    { name: 'Laiba Khan', roll_no: 1, parent_name: 'Imran Khan', parent_phone_hash: hashPhone('+923001234501') },
+  ];
+  const rows = parseStudentList('1. Laiba Khan 0301-9998887', existing);
+  assert.equal(rows[0].duplicate, false);
+  assert.equal(rows[0].duplicate_reason, null);
 });
 
 test('parseStudentList assigns serial-order rolls, so repeated serials never flag duplicate_roll_no', () => {
@@ -177,23 +189,36 @@ test('parseStudentList continues rolls after a non-contiguous existing max roll'
 });
 
 // R2-D (b): siblings sharing one parent number — in the same upload and
-// against already-enrolled students — are NOT duplicates. True duplicates
-// (same name, same roll) still flag.
+// against already-enrolled students — are NOT duplicates. Only the exact
+// triple (same name + same parent name + same number) flags.
 test('parseStudentList does not flag siblings sharing a parent phone', () => {
-  const existing = [{ name: 'Ahmed Raza', roll_no: 1, parent_phone_hash: 'deadbeef' }];
+  const existing = [{ name: 'Ahmed Raza', roll_no: 1, parent_name: 'Imran Raza', parent_phone_hash: hashPhone('+923012345678') }];
   const rows = parseStudentList(
     '1. Ahmed Raza 0301-2345678\n2. Sara Raza 0301-2345678\n3. Omar Raza 0301-2345678',
     existing,
   );
-  assert.equal(rows[0].duplicate, true); // same name as existing
+  // Row 1: same name and same phone, but the row carries no parent name
+  // while the stored student has one — the triples differ, so no flag.
+  assert.equal(rows[0].duplicate, false);
   assert.equal(rows[1].duplicate, false); // sibling: same phone, different name/roll
   assert.equal(rows[2].duplicate, false);
 });
 
-test('parseStudentList still flags a true duplicate: same name + same phone', () => {
+test('parseStudentList flags a true duplicate: same name + same parent name + same phone', () => {
   const rows = parseStudentList('1. Ahmed Raza 0301-2345678\n2. Ahmed Raza 0301-2345678', []);
   assert.equal(rows[1].duplicate, true);
-  assert.equal(rows[1].duplicate_reason, 'duplicate_name');
+  assert.equal(rows[1].duplicate_reason, 'already_enrolled');
+});
+
+// Spaced/dashed numbers inside the last 7 digits (2026-12-03): "0301 234
+// 5678" and "0301-234-5678" must still extract to the full number — a
+// list photo with spaced numbers must not lose the number.
+test('extractPhone reads spaced and dashed parent numbers', () => {
+  assert.equal(extractPhone('Ahmed Raza 0301 234 5678'), '+923012345678');
+  assert.equal(extractPhone('Ahmed Raza 0301-234-5678'), '+923012345678');
+  assert.equal(extractPhone('Ahmed Raza 0301 2345678'), '+923012345678');
+  const rows = parseStudentList('1. Ahmed Raza 0301 234 5678', []);
+  assert.equal(rows[0].parent_phone, '+923012345678');
 });
 
 // --- FINAL REBUILD Point 2: EXACT spelling — never correct, translate,

@@ -146,7 +146,7 @@ export default function DashboardPage() {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Classes submitted" value={`${data.classes_submitted} / ${totalClasses}`} sub={`${data.classes_pending} still pending`} tone={data.classes_pending > 0 ? 'amber' : 'green'} />
-        <StatCard label="Present today" value={data.present} sub={`${data.absent} absent`} tone="green" />
+        <StatCard label="Present today" value={data.present} sub={`${data.absent} absent · ${data.leave ?? 0} on leave`} tone="green" />
         <StatCard label="Absent today" value={data.absent} sub="Parents notified after approval" tone={data.absent > 0 ? 'red' : 'green'} />
         <StatCard label="Teachers" value={`${data.teachers_present} present`} sub={`${data.teachers_absent} absent`} tone={data.teachers_absent > 0 ? 'amber' : 'green'} />
         <StatCard label="Fee collected (this month)" value={fmtPKR(data.fee_collected_this_month)} sub="Paid + partial" tone="green" />

@@ -339,7 +339,7 @@ describe('6B CSV/Excel import: preview validation', () => {
     await seedStudent(); // Ahmed Raza, roll 1, ADM-001
     const rows = [
       { name: 'Fatima Khan', roll_no: 2, parent_phone: '03003334444', father_name: 'Ali Khan', admission_no: 'ADM-002' },
-      { name: 'Ahmed Raza', roll_no: 3, parent_phone: '03005556666' }, // duplicate name
+      { name: 'Ahmed Raza', roll_no: 3, parent_phone: '03005556666' }, // same name, DIFFERENT number — ok (exact-triple rule, 2026-12-03)
       { name: 'Bilal Ahmed', roll_no: 1, parent_phone: '03007778888' }, // duplicate roll
       { name: 'Bad Phone', roll_no: 4, parent_phone: '12345' }, // invalid phone
       { name: 'Dup Adm', roll_no: 5, admission_no: 'ADM-001' }, // admission clash
@@ -348,12 +348,12 @@ describe('6B CSV/Excel import: preview validation', () => {
     ];
     const preview = await studentsSvc.previewImport(db, SCHOOL_A, classA.id, rows);
     expect(preview.total).toBe(7);
-    expect(preview.valid).toBe(2); // Fatima + Sara (sibling phone is fine)
-    expect(preview.duplicates_flagged).toBe(1);
+    expect(preview.valid).toBe(3); // Fatima + Ahmed (same name, different number) + Sara (sibling phone is fine)
+    expect(preview.duplicates_flagged).toBe(0);
     expect(preview.invalid_rows.length).toBe(4);
     const result = await studentsSvc.importStudents(db, SCHOOL_A, classA.id, rows, ADMIN);
-    expect(result.imported).toBe(2);
-    expect(result.saved_ids.length).toBe(2);
+    expect(result.imported).toBe(3);
+    expect(result.saved_ids.length).toBe(3);
     const saved = await studentsSvc.getStudent(db, SCHOOL_A, result.saved_ids[0]!);
     expect(saved.fatherName).toBe('Ali Khan');
     expect(saved.admissionNo).toBe('ADM-002');

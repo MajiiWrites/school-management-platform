@@ -219,6 +219,7 @@ export function createMessagingRouter(deps: MessagingRouterDeps): express.Router
             id: m.queueId,
             student: m.studentName,
             parent_phone_masked: m.parentPhoneMasked,
+            parent_phone: m.parentPhone,
             body: m.body,
             dedupe_key: m.dedupeKey,
           })),
@@ -386,9 +387,13 @@ export function createMessagingRouter(deps: MessagingRouterDeps): express.Router
       const studentNames = new Map(students.map((s) => [s.id, s.name]));
       const serialized = items.map((i) => {
         let masked = '+92 3XX XXXX???';
+        let fullPhone: string | null = null;
         try {
           const e164 = normalizePK(decryptPhone(i.parentPhoneEnc));
-          if (e164) masked = maskPhone(e164) ?? masked;
+          if (e164) {
+            fullPhone = e164;
+            masked = maskPhone(e164) ?? masked;
+          }
         } catch {
           // undecryptable — keep the placeholder so the row still lists
         }
@@ -400,6 +405,7 @@ export function createMessagingRouter(deps: MessagingRouterDeps): express.Router
           student_name: i.studentId ? studentNames.get(i.studentId) ?? null : null,
           class_id: i.classId,
           parent_phone_masked: masked,
+          parent_phone: fullPhone,
           body: i.body,
           status: i.status,
           created_at: i.createdAt.toISOString(),

@@ -196,6 +196,10 @@ model Class {
   attendanceTokenEnc  String?
   tokenExpiresAt      DateTime? @db.Timestamptz(6)
   tokenRevoked        Boolean   @default(false)
+  // Attendance link code (2026-12-03): per-class code the teacher must
+  // enter before marking attendance. Only the SHA-256 hash is stored —
+  // the code itself is never saved, logged or returned.
+  attendanceCodeHash  String?
   // v2: soft delete — list queries must exclude rows where deletedAt IS NOT NULL.
   deletedAt           DateTime? @db.Timestamptz(6)
   createdAt           DateTime  @default(now()) @db.Timestamptz(6)

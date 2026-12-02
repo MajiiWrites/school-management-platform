@@ -16,6 +16,7 @@ function errText(e: unknown): string {
 /** Human-readable reason for a "Duplicate?" flag, so the badge explains
  * itself instead of leaving the admin guessing what collides. */
 function duplicateLabel(reason?: string | null): string {
+  if (reason === 'already_enrolled') return 'Already enrolled — same name, parent name and parent number as an existing student. This row is skipped on save.';
   if (reason === 'duplicate_name') return 'Duplicate? — same name already in this class';
   if (reason === 'duplicate_roll_no') return 'Duplicate? — roll number already used in this class';
   if (reason === 'duplicate_phone') return 'Duplicate? — same parent number already in this class';
@@ -148,10 +149,9 @@ export default function OcrReviewPage() {
     return [...rs, { name: '', roll_no: nextRoll, duplicate: false }];
   });
 
-  const duplicates = rows.filter((r, i) => {
-    const name = r.name.trim().toLowerCase();
-    return name !== '' && rows.findIndex((x) => x.name.trim().toLowerCase() === name) !== i;
-  }).length;
+  // Rows the backend flagged as exact duplicates (same name + parent +
+  // number) or roll collisions. Same name alone is NOT counted here.
+  const duplicates = rows.filter((r) => r.duplicate).length;
 
   const missingPhoneCount = rows.filter((r) => !r.parent_phone?.trim()).length;
 

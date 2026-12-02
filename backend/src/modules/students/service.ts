@@ -15,6 +15,9 @@ export interface StudentInput {
   parent_name_ur?: string | null;
   parent_phone?: string | null;
   parent_opt_out?: boolean;
+  /** Exact-duplicate override (2026-12-03): set only after the admin
+   * saw the "already enrolled" warning and confirmed "add anyway". */
+  allow_exact_duplicate?: boolean;
   // Messaging Center wiring (2026-11-20): parent email for email delivery
   // when the admin does not type an address per send.
   parent_email?: string | null;
@@ -39,29 +42,45 @@ export function toPublicStudent(s: any): Record<string, unknown> {
   // A row whose phone cannot be decrypted (e.g. the encryption key was
   // rotated) used to throw and 500 the whole student list. Show it as
   // unmasked instead — the phone_flag logic below still reports it.
+  //
+  // FULL NUMBERS (2026-12-03, admin's decision): the school's own staff
+  // see the FULL parent number here (`parent_phone` / `parent2_phone`,
+  // E.164 like +923001234567) so the number on the Students list is the
+  // SAME number the OCR review showed and the SAME number an absent
+  // message goes to — no more guessing from a masked middle. The masked
+  // form survives in `parent_phone_masked` for displays that must stay
+  // masked (Platform admin browser, change history, message logs that
+  // quote a number). These endpoints are school-scoped + authenticated;
+  // full numbers are never logged and never leave the school's own API.
+  let parentFull: string | null = null;
   let parentMasked: string | null = null;
+  let parent2Full: string | null = null;
   let parent2Masked: string | null = null;
   let parentDecryptFailed = false;
   try {
-    parentMasked = s.parentPhoneEnc ? maskPhone(decryptPhone(s.parentPhoneEnc)) : null;
+    parentFull = s.parentPhoneEnc ? decryptPhone(s.parentPhoneEnc) : null;
+    parentMasked = parentFull ? maskPhone(parentFull) : null;
   } catch {
+    parentFull = null;
     parentMasked = null;
     parentDecryptFailed = true;
   }
   try {
-    parent2Masked = s.parent2PhoneEnc ? maskPhone(decryptPhone(s.parent2PhoneEnc)) : null;
+    parent2Full = s.parent2PhoneEnc ? decryptPhone(s.parent2PhoneEnc) : null;
+    parent2Masked = parent2Full ? maskPhone(parent2Full) : null;
   } catch {
+    parent2Full = null;
     parent2Masked = null;
   }
   // D2: the list used to return neither `parent_phone` nor `phone_flag`,
   // so the Students table read `parent_phone` (always undefined → "—")
   // while the badge fell through to green "OK" — phones were stored fine
-  // (encrypted) but never displayed. `parent_phone` here is the MASKED
-  // value (never the full number); it is the alias the frontend type
-  // (`parent_phone // masked in responses`) and mock data already expect.
-  // 'duplicate' is NOT set here — a per-row serializer cannot see
-  // siblings; the list functions upgrade it via duplicateFlagIds
-  // (whole class/school scope, so pagination cannot hide a pair).
+  // (encrypted) but never displayed. `parent_phone` here is the FULL
+  // number (2026-12-03); `parent_phone_masked` carries the masked form
+  // for displays that must stay masked. 'duplicate' is NOT set here — a
+  // per-row serializer cannot see siblings; the list functions upgrade
+  // it via duplicateFlagIds (whole class/school scope, so pagination
+  // cannot hide a pair).
   const phoneFlag: 'missing' | 'invalid' | null = !s.parentPhoneEnc
     ? 'missing'
     : !s.parentPhoneHash || parentDecryptFailed
@@ -76,7 +95,7 @@ export function toPublicStudent(s: any): Record<string, unknown> {
     name_ur: s.nameUr ?? null,
     parent_name: s.parentName ?? null,
     parent_name_ur: s.parentNameUr ?? null,
-    parent_phone: parentMasked,
+    parent_phone: parentFull,
     parent_phone_masked: parentMasked,
     parent_has_phone: Boolean(s.parentPhoneEnc),
     phone_flag: phoneFlag,
@@ -90,6 +109,7 @@ export function toPublicStudent(s: any): Record<string, unknown> {
     address: s.address ?? null,
     admission_date: toISODate(s.admissionDate),
     parent2_name: s.parent2Name ?? null,
+    parent2_phone: parent2Full,
     parent2_phone_masked: parent2Masked,
     parent2_opt_out: s.parent2OptOut ?? false,
     id_card_issued_at: s.idCardIssuedAt ?? null,
@@ -181,32 +201,63 @@ async function throwStudentUniqueConflict(
   throw ApiError.conflict('A student with these values already exists');
 }
 
-/** Duplicate rule (SCHEMA.md): same (class_id, name-normalized) OR same (school_id, phone_hash + name-normalized) is flagged, never silently merged. */
-async function findDuplicate(
+/**
+ * EXACT-DUPLICATE RULE (2026-12-03, supersedes the old name-only rule):
+ * the SAME NAME alone is NOT a duplicate — two girls both called Laiba
+ * Khan may sit in the same class, in different classes, as many times as
+ * they genuinely enrol. A student is an exact duplicate of another ONLY
+ * when all three match: normalized student name + normalized parent
+ * name + parent phone (hash; both numbers missing also counts, so a
+ * no-phone child entered twice is still caught). Siblings sharing one
+ * parent number are never flagged (their names differ). The match is
+ * school-wide: Class 5 vs Class Matric included. Callers surface it as
+ * a warning/pop ("already enrolled") and may proceed only with an
+ * explicit confirmation (allow_exact_duplicate).
+ */
+export interface ExactDuplicateMatch {
+  id: string;
+  name: string;
+  class_id: string;
+  roll_no: number | null;
+}
+
+export function exactDuplicateKey(name: string, parentName: string | null | undefined, phoneHash: string | null): string {
+  return `${normalizeName(name)}|${normalizeName(parentName ?? '')}|${phoneHash ?? ''}`;
+}
+
+export async function findExactDuplicate(
   db: Db,
   schoolId: string,
-  classId: string,
   name: string,
+  parentName: string | null | undefined,
   phoneHash: string | null,
   excludeId?: string,
-): Promise<string | null> {
-  const norm = normalizeName(name);
-  const inClass = await db.student.findMany({ where: { schoolId: schoolId, classId: classId, deletedAt: null } });
-  for (const s of inClass) {
+): Promise<ExactDuplicateMatch | null> {
+  const key = exactDuplicateKey(name, parentName, phoneHash);
+  const rows = await db.student.findMany({
+    where: { schoolId: schoolId, deletedAt: null },
+    select: { id: true, name: true, classId: true, rollNo: true, parentName: true, parentPhoneHash: true },
+  });
+  for (const s of rows) {
     if (excludeId && s.id === excludeId) continue;
-    if (normalizeName(s.name) === norm) return `A student named "${s.name}" already exists in this class`;
-    if (phoneHash && s.parentPhoneHash === phoneHash && normalizeName(s.name) === norm) {
-      return `A student named "${s.name}" with the same parent number already exists`;
-    }
-  }
-  if (phoneHash) {
-    const samePhone = await db.student.findMany({ where: { schoolId: schoolId, parentPhoneHash: phoneHash, deletedAt: null } });
-    for (const s of samePhone) {
-      if (excludeId && s.id === excludeId) continue;
-      if (normalizeName(s.name) === norm) return `A student named "${s.name}" with the same parent number already exists in this school`;
+    if (exactDuplicateKey(s.name, s.parentName, s.parentPhoneHash) === key) {
+      return { id: s.id, name: s.name, class_id: s.classId, roll_no: s.rollNo ?? null };
     }
   }
   return null;
+}
+
+/** Public duplicate-check for the manual add/edit form's warning pop. */
+export async function checkExactDuplicate(
+  db: Db,
+  schoolId: string,
+  input: { name: string; parent_name?: string | null; parent_phone?: string | null; exclude_id?: string },
+): Promise<{ matches: ExactDuplicateMatch[] }> {
+  const name = (input.name ?? '').trim();
+  if (!name) return { matches: [] };
+  const phoneHash = input.parent_phone ? sha256Hex(normalizePhone(input.parent_phone) ?? input.parent_phone) : null;
+  const match = await findExactDuplicate(db, schoolId, name, input.parent_name ?? null, phoneHash, input.exclude_id);
+  return { matches: match ? [match] : [] };
 }
 
 async function assertRollUnique(db: Db, schoolId: string, classId: string, rollNo: number | null | undefined, excludeId?: string): Promise<void> {
@@ -234,8 +285,15 @@ export async function createStudent(db: Db, schoolId: string, classId: string, i
   await assertClassInSchool(db, schoolId, classId);
   const phone = parentPhoneFields(input.parent_phone);
   const phone2 = parentPhoneFields(input.parent2_phone);
-  const dup = await findDuplicate(db, schoolId, classId, input.name.trim(), phone.hash);
-  if (dup) throw ApiError.conflict(dup);
+  // Exact-triple guard only (2026-12-03): same name alone never blocks.
+  if (!input.allow_exact_duplicate) {
+    const exact = await findExactDuplicate(db, schoolId, input.name.trim(), input.parent_name?.trim() || null, phone.hash);
+    if (exact) {
+      throw ApiError.exactDuplicate(
+        `This student is already enrolled (same name, parent name and parent number) — student "${exact.name}" in another class record. Add anyway only if this is a genuinely separate enrolment.`,
+      );
+    }
+  }
   await assertRollUnique(db, schoolId, classId, input.roll_no);
   await assertAdmissionNoUnique(db, schoolId, input.admission_no);
   if (input.gender !== undefined && input.gender !== null && !['male', 'female', 'other'].includes(input.gender)) {
@@ -285,22 +343,24 @@ export async function createStudent(db: Db, schoolId: string, classId: string, i
  * class/school, not just the loaded page. With server-side pagination the
  * old withDuplicateFlags only saw the current page, so a duplicate pair
  * split across pages was invisible on both pages. This fetches only the
- * three columns the check needs (no phone decryption).
+ * columns the check needs (no phone decryption).
+ *
+ * Flag rule (2026-12-03): the EXACT triple — same name + same parent
+ * name + same parent number. Same name alone is not flagged; siblings
+ * sharing a number are not flagged.
  */
 async function duplicateFlagIds(db: Db, schoolId: string, classId?: string): Promise<Set<string>> {
   const where: Record<string, unknown> = { schoolId: schoolId, deletedAt: null };
   if (classId) where.classId = classId;
-  const all: any[] = await db.student.findMany({ where, select: { id: true, parentPhoneHash: true, name: true } });
+  const all: any[] = await db.student.findMany({ where, select: { id: true, parentPhoneHash: true, name: true, parentName: true } });
   const counts = new Map<string, number>();
   for (const s of all) {
-    if (!s.parentPhoneHash) continue;
-    const key = `${s.parentPhoneHash}|${normalizeName(s.name)}`;
+    const key = exactDuplicateKey(s.name, s.parentName, s.parentPhoneHash);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   const ids = new Set<string>();
   for (const s of all) {
-    if (!s.parentPhoneHash) continue;
-    if ((counts.get(`${s.parentPhoneHash}|${normalizeName(s.name)}`) ?? 0) > 1) ids.add(s.id);
+    if ((counts.get(exactDuplicateKey(s.name, s.parentName, s.parentPhoneHash)) ?? 0) > 1) ids.add(s.id);
   }
   return ids;
 }
@@ -393,8 +453,19 @@ export async function updateStudent(db: Db, schoolId: string, id: string, patch:
     phone2Enc = phone2.enc;
     phone2Hash = phone2.hash;
   }
-  const dup = await findDuplicate(db, schoolId, targetClassId, name, phoneHash, id);
-  if (dup) throw ApiError.conflict(dup);
+  const dup = await findExactDuplicate(
+    db,
+    schoolId,
+    name,
+    patch.parent_name !== undefined ? (patch.parent_name?.trim() || null) : existing.parentName,
+    phoneHash,
+    id,
+  );
+  if (dup && !(patch as { allow_exact_duplicate?: boolean }).allow_exact_duplicate) {
+    throw ApiError.exactDuplicate(
+      `This student is already enrolled (same name, parent name and parent number) — student "${dup.name}" in another class record. Save anyway only if this is a genuinely separate enrolment.`,
+    );
+  }
   await assertRollUnique(db, schoolId, targetClassId, patch.roll_no !== undefined ? patch.roll_no : existing.rollNo, id);
   if (patch.admission_no !== undefined) await assertAdmissionNoUnique(db, schoolId, patch.admission_no, id);
   const data: Record<string, unknown> = {
@@ -530,7 +601,7 @@ export async function cleanupSerialNames(
       await updateStudent(db, schoolId, id, { name: proposed }, actorId);
       renamed.push({ id, name, proposed });
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'CONFLICT') {
+      if (e instanceof ApiError && (e.code === 'CONFLICT' || e.code === 'EXACT_DUPLICATE')) {
         skipped.push({ id, name, reason: 'Another student already has this name.' });
       } else {
         throw e;
@@ -543,7 +614,8 @@ export async function cleanupSerialNames(
 /**
  * 6B: move a student between sections/classes (e.g. 5-A -> 5-B, or 5-A ->
  * 6-A). The target class must belong to the same school; roll number and
- * name must be free in the target class. Writes change_logs (class_id) +
+ * name must be free in the target class. Same name alone is fine — only
+ * an exact triple (same name + parent + number) blocks the move.
  * audit `student.move`. The caller (route) wraps this in a ConfirmDialog.
  */
 export async function moveStudent(db: Db, schoolId: string, id: string, toClassId: string, actorId?: string): Promise<any> {
@@ -551,8 +623,8 @@ export async function moveStudent(db: Db, schoolId: string, id: string, toClassI
   if (existing.classId === toClassId) throw ApiError.validation('Student is already in that class');
   await assertClassInSchool(db, schoolId, toClassId);
   await assertRollUnique(db, schoolId, toClassId, existing.rollNo, id);
-  const dup = await findDuplicate(db, schoolId, toClassId, existing.name, existing.parentPhoneHash as string | null, id);
-  if (dup) throw ApiError.conflict(dup);
+  const dup = await findExactDuplicate(db, schoolId, existing.name, existing.parentName, existing.parentPhoneHash as string | null, id);
+  if (dup) throw ApiError.exactDuplicate('A student with the same name, parent name and parent number is already enrolled in this school.');
   const beforeView = changeView(existing);
   const updated = await db.student.update({ where: { id }, data: { classId: toClassId } });
   await writeChangeLogs(db, {
@@ -687,14 +759,10 @@ export async function listParents(
   } else if (flag === 'duplicate') {
     const seen = new Map<string, number>();
     for (const s of all) {
-      if (!s.parentPhoneHash) continue;
-      const key = `${s.parentPhoneHash}|${normalizeName(s.name)}`;
+      const key = exactDuplicateKey(s.name, s.parentName, s.parentPhoneHash);
       seen.set(key, (seen.get(key) ?? 0) + 1);
     }
-    filtered = all.filter((s: any) => {
-      if (!s.parentPhoneHash) return false;
-      return (seen.get(`${s.parentPhoneHash}|${normalizeName(s.name)}`) ?? 0) > 1;
-    });
+    filtered = all.filter((s: any) => (seen.get(exactDuplicateKey(s.name, s.parentName, s.parentPhoneHash)) ?? 0) > 1);
   }
   const total = filtered.length;
   const pageRows = filtered.slice(skip, skip + limit);
@@ -860,9 +928,12 @@ export async function parseXlsxGrid(buf: Buffer): Promise<string[][]> {
  * 6B: per-row validation for CSV/Excel import WITHOUT writing anything.
  * The preview screen shows this first; only rows with status 'ok' are
  * imported when the admin confirms. Checks, in order: missing name,
- * invalid parent/parent2 phone, invalid gender/date, duplicate name in
- * the class, duplicate roll in the class, duplicate admission_no in the
- * school — each against existing rows AND against earlier rows in the file.
+ * invalid parent/parent2 phone, invalid gender/date, duplicate roll in
+ * the class, duplicate admission_no in the school, EXACT duplicate
+ * (same name + same parent name + same parent number, school-wide or
+ * twice in the file) — each against existing rows AND against earlier
+ * rows in the file. Same name alone is NOT a duplicate (2026-12-03):
+ * it imports normally, however many times it appears.
  */
 export async function previewImport(
   db: Db,
@@ -873,11 +944,12 @@ export async function previewImport(
   await assertClassInSchool(db, schoolId, classId);
   const existing = await db.student.findMany({ where: { schoolId: schoolId, deletedAt: null } });
   const inClass = existing.filter((s: any) => s.classId === classId);
-  const existingNames = new Set(inClass.map((s: any) => normalizeName(s.name)));
   const existingRolls = new Set(inClass.map((s: any) => s.rollNo).filter((r: any) => r !== null && r !== undefined));
-  const existingPhones = new Set(existing.map((s: any) => (s.parentPhoneHash ? `${s.parentPhoneHash}|${normalizeName(s.name)}` : '')).filter((h: string) => !!h));
+  const existingTriples = new Set(
+    existing.map((s: any) => exactDuplicateKey(s.name, s.parentName, s.parentPhoneHash)),
+  );
   const existingAdmissions = new Set(existing.map((s: any) => (s.admissionNo ?? '').trim()).filter((a: string) => !!a));
-  const seenNames = new Set<string>();
+  const seenTriples = new Set<string>();
   const seenRolls = new Set<number>();
   const seenAdmissions = new Set<string>();
   const preview: ImportPreviewRow[] = [];
@@ -910,8 +982,6 @@ export async function previewImport(
       if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d.trim())) { badDate = d; break; }
     }
     if (badDate) { preview.push(fail(`Invalid date (use YYYY-MM-DD): ${badDate}`)); continue; }
-    if (existingNames.has(norm) || seenNames.has(norm)) { preview.push(dupe(`A student named "${row.name.trim()}" already exists in this class`)); continue; }
-    seenNames.add(norm);
     if (row.roll_no !== null && row.roll_no !== undefined) {
       if (existingRolls.has(row.roll_no) || seenRolls.has(row.roll_no)) {
         preview.push(fail(`Roll number ${row.roll_no} already exists in this class`)); continue;
@@ -926,10 +996,27 @@ export async function previewImport(
       seenAdmissions.add(adm);
     }
     if (row.parent_phone) {
-      // Duplicate rule (SCHEMA.md): same phone + same normalized name.
-      // Siblings legitimately share a parent number — phone alone is NOT a duplicate.
-      const hash = sha256Hex(normalizePhone(row.parent_phone)!);
-      if (existingPhones.has(`${hash}|${norm}`)) { preview.push(dupe(`A student named "${row.name.trim()}" with the same parent number already exists`)); continue; }
+      // Exact-duplicate rule (2026-12-03): same name + same parent name
+      // + same parent number. Siblings sharing a number are NOT flagged
+      // (their names differ); the same name with a different parent or
+      // number imports normally.
+      const rowHash = sha256Hex(normalizePhone(row.parent_phone)!);
+      const rowKey = exactDuplicateKey(row.name, row.parent_name ?? null, rowHash);
+      if (existingTriples.has(rowKey) || seenTriples.has(rowKey)) {
+        preview.push(dupe(`"${row.name.trim()}" is already enrolled (same name, parent name and parent number)`));
+        continue;
+      }
+      seenTriples.add(rowKey);
+    } else {
+      // No phone: a no-phone row matches only a no-phone enrolment with
+      // the same name + parent name. Track it so the same no-phone child
+      // twice in one file is still caught.
+      const rowKey = exactDuplicateKey(row.name, row.parent_name ?? null, null);
+      if (existingTriples.has(rowKey) || seenTriples.has(rowKey)) {
+        preview.push(dupe(`"${row.name.trim()}" is already enrolled (same name and parent name, no parent number)`));
+        continue;
+      }
+      seenTriples.add(rowKey);
     }
     preview.push({ row: rowNo, status: 'ok', reason: null, data: row });
   }

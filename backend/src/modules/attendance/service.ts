@@ -1,14 +1,35 @@
 import { ApiError } from '../../lib/errors';
 import { isNonSchoolDay, todayInTz, isValidDateString, dateOnly } from '../../lib/dates';
 import { writeAudit } from '../../lib/audit';
+import { sha256Hex } from '../../lib/crypto';
+import { timingSafeEqual } from 'node:crypto';
 import { writeChangeLogs } from '../hardening/helpers';
 import { resolveLinkToken } from '../classes/service';
 import { buildAbsentDrafts } from '../messaging/service';
 import { createPrismaMessagingStore } from '../messaging/store';
 import type { Db } from '../../lib/db';
 
-export type AttendanceStatus = 'present' | 'absent';
-export const ATTENDANCE_STATUSES: AttendanceStatus[] = ['present', 'absent'];
+/**
+ * Attendance link code (2026-12-03): when the admin has set a code for
+ * the class, the teacher must enter it before the roster opens and again
+ * at submit time. No code set = no gate (old behaviour). The code is
+ * compared by SHA-256 hash only — the plaintext code is never stored,
+ * logged or returned. timingSafeEqual avoids leaking the hash by timing.
+ */
+export function attendanceCodeRequired(cls: any): boolean {
+  return Boolean(cls?.attendanceCodeHash);
+}
+
+export function verifyAttendanceCode(cls: any, code: unknown): boolean {
+  if (!attendanceCodeRequired(cls)) return true;
+  if (typeof code !== 'string') return false;
+  const expected = Buffer.from(String(cls.attendanceCodeHash), 'utf8');
+  const actual = Buffer.from(sha256Hex(code.trim()), 'utf8');
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+export type AttendanceStatus = 'present' | 'absent' | 'leave';
+export const ATTENDANCE_STATUSES: AttendanceStatus[] = ['present', 'absent', 'leave'];
 
 const DEFAULT_ABSENT_TEMPLATE_EN =
   'Dear Parent, your child {student_name} (Class {class}) was marked ABSENT from school today ({date}). Please contact the school if needed. – {school_name}';
@@ -38,13 +59,34 @@ async function getClassDay(db: Db, classId: string, date: string, schoolId?: str
   return db.attendanceDay.findFirst({ where });
 }
 
-/** Public link page data: class, today's date, students, submission state. */
-export async function getLinkPage(db: Db, token: string, expectedSchoolId?: string): Promise<Record<string, unknown>> {
+/** Public link page data: class, today's date, students, submission state.
+ * When a class code is set and the caller has not supplied the correct
+ * code, the roster is WITHHELD — the response carries only the class
+ * label, date and code_required, so the code gate actually protects the
+ * student list instead of merely decorating it. */
+export async function getLinkPage(
+  db: Db,
+  token: string,
+  expectedSchoolId?: string,
+  code?: unknown,
+): Promise<Record<string, unknown>> {
   const cls = await resolveLinkToken(db, token, expectedSchoolId);
   if (!cls) throw ApiError.notFound('This attendance link is invalid, revoked or expired');
   const school = await getSchool(db, cls.schoolId);
   const date = todayInTz(school.timezone);
   const nonSchoolDay = await isNonSchoolDay(db, cls.schoolId, date);
+  const codeRequired = attendanceCodeRequired(cls);
+  const codeVerified = verifyAttendanceCode(cls, code);
+  const classInfo = {
+    // Fix C (Phase 9): the teacher page reads class.name / class.section,
+    // but this used to return only display_name — the heading rendered
+    // "Class -" and the confirm dialog "Class undefined-undefined".
+    // display_name is kept for older cached clients.
+    id: cls.id, name: cls.name, section: cls.section, display_name: `${cls.name}-${cls.section}`, teacher_name: cls.teacherName,
+  };
+  if (codeRequired && !codeVerified) {
+    return { class: classInfo, date, non_school_day: nonSchoolDay, code_required: true, code_verified: false, students: [] };
+  }
   const students = await db.student.findMany({
     where: { classId: cls.id, status: 'active' },
     orderBy: [{ rollNo: 'asc' }, { name: 'asc' }],
@@ -56,13 +98,11 @@ export async function getLinkPage(db: Db, token: string, expectedSchoolId?: stri
     submitted = Object.fromEntries(records.map((r: any) => [r.studentId, r.status]));
   }
   return {
-    // Fix C (Phase 9): the teacher page reads class.name / class.section,
-    // but this used to return only display_name — the heading rendered
-    // "Class -" and the confirm dialog "Class undefined-undefined".
-    // display_name is kept for older cached clients.
-    class: { id: cls.id, name: cls.name, section: cls.section, display_name: `${cls.name}-${cls.section}`, teacher_name: cls.teacherName },
+    class: classInfo,
     date,
     non_school_day: nonSchoolDay,
+    code_required: codeRequired,
+    code_verified: codeVerified,
     already_submitted: Boolean(day),
     students: students.map((s: any) => ({
       id: s.id,
@@ -76,6 +116,9 @@ export async function getLinkPage(db: Db, token: string, expectedSchoolId?: stri
 export interface SubmitInput {
   token: string;
   records: Array<{ student_id: string; status: AttendanceStatus }>;
+  /** Class attendance code (2026-12-03): re-verified at submit time, so
+   * the link URL alone can never submit attendance for a coded class. */
+  code?: unknown;
   /** Test/QA only — forces the submission date. Routes never set this. */
   dateOverride?: string;
   /** Optional school context: when set, a token from another school is rejected (404). */
@@ -88,6 +131,7 @@ export interface SubmitResult {
   class_id: string;
   present: number;
   absent: number;
+  leave: number;
   absent_students: Array<{ id: string; name: string }>;
   messages_drafted: number;
   students_without_valid_number: Array<{ id: string; name: string }>;
@@ -102,12 +146,17 @@ export interface SubmitResult {
  * - students missing from `records` default to present
  * - absent students generate held draft queue rows (status queued, approved_by
  *   null — the Messaging Agent's approve flow releases them) + a notification
+ * - students on LEAVE generate NO absent draft and NO notification count:
+ *   leave is approved absence, not an unexplained absence
  * - dedupe_key `absent:{student_id}:{date}` prevents duplicate sends
  * - teacher absence NEVER creates messages (this flow is student-only)
  */
 export async function submitAttendance(db: Db, input: SubmitInput): Promise<SubmitResult> {
   const cls = await resolveLinkToken(db, input.token, input.expectedSchoolId);
   if (!cls) throw ApiError.notFound('This attendance link is invalid, revoked or expired');
+  if (!verifyAttendanceCode(cls, input.code)) {
+    throw ApiError.unauthorized('Wrong class code — ask your school admin for the attendance code.');
+  }
   const school = await getSchool(db, cls.schoolId);
   const date = input.dateOverride ?? todayInTz(school.timezone);
 
@@ -135,7 +184,7 @@ export async function submitAttendance(db: Db, input: SubmitInput): Promise<Subm
     throw ApiError.conflict('Attendance for this class has already been submitted today');
   }
 
-  const counts = { present: 0, absent: 0 };
+  const counts = { present: 0, absent: 0, leave: 0 };
   for (const st of statuses.values()) counts[st] += 1;
   const absentStudents = students.filter((s: any) => statuses.get(s.id) === 'absent');
 
@@ -297,7 +346,7 @@ export async function editAttendance(
     }
   }
 
-  const counts = { present: 0, absent: 0 };
+  const counts = { present: 0, absent: 0, leave: 0 };
   for (const st of statuses.values()) counts[st] += 1;
 
   await db.$transaction(async (tx) => {

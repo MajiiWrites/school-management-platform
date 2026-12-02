@@ -7,13 +7,14 @@
 //   "2. Fatima Khan"
 //   "3. احمد رضا 0322-7654321"
 //   "Roll No 4, Bilal Ahmed, 0333 1112223"
-import { normalizePkPhone, normalizeName } from './phone.js';
+import { normalizePkPhone, normalizeName, hashPhone } from './phone.js';
 import { splitLeadingSerial } from '../../lib/student-names.js';
 
 export interface ExistingStudent {
   id?: string;
   name: string;
   roll_no?: number | null;
+  parent_name?: string | null;
   parent_phone_hash?: string | null;
 }
 
@@ -30,7 +31,15 @@ export interface ParsedRow {
 }
 
 const URDU_RUN = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+(?:\s+[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+)*/g;
-const PHONE_RE = /(\+?92[\s-]?|0)?3\d{2}[\s-]?\d{7}/g;
+// PHONE_RE (2026-12-03): a separator may also sit INSIDE the 7-digit
+// part ("0301 234 5678", "0301-234-5678") — the old pattern only allowed
+// one separator after the 3-digit prefix, so a spaced number like that
+// matched NOTHING and the parent number was silently lost at OCR time
+// (the review screen then showed no number, while the Messages list
+// later showed a different/masked one). 3 digits + optional separator
+// + 3 digits + optional separator + 4 digits still totals exactly the
+// 10-digit national number, so normalizePkPhone keeps validating it.
+const PHONE_RE = /(\+?92[\s-]?|0)?3\d{2}[\s-]?\d{3}[\s-]?\d{4}/g;
 const ROLL_PREFIX_RE = /^\s*(\d{1,3})\s*[.)\-–:]\s*/;
 const ROLL_LABEL_RE = /\broll\s*(?:no\.?|#)?\s*(\d{1,3})\b/i;
 const HEADER_RE =
@@ -180,9 +189,13 @@ function maskOf(normalized: string): string {
 /**
  * Parse full OCR text into rows, flagging duplicates against the class's
  * existing students AND within the parsed list itself.
- * Duplicate rule (SCHEMA.md, as implemented by findDuplicate): same
- * (class, normalized name) OR same roll number in the class. A shared
- * parent phone alone is NOT a duplicate — siblings share a number.
+ * Duplicate rule (2026-12-03, same as students/service.ts): the EXACT
+ * triple — same normalized name + same normalized parent name + same
+ * parent phone hash. Same name alone is NOT a duplicate and is never
+ * flagged; a shared parent phone alone is NOT a duplicate either
+ * (siblings share a number). Roll collisions are still flagged.
+ * `duplicate_reason` is 'already_enrolled' for a triple match,
+ * 'duplicate_roll_no' for a roll collision.
  */
 export function parseStudentList(rawText: string, existing: ExistingStudent[] = []): ParsedRow[] {
   const parsed: ParsedRow[] = [];
@@ -196,26 +209,24 @@ export function parseStudentList(rawText: string, existing: ExistingStudent[] = 
   // misread serial in the photo can never flag a roll collision.
   assignSerialRolls(parsed, existing);
 
-  const seenNames = new Set<string>();
+  const seenTriples = new Set<string>();
   const seenRolls = new Set<number>();
 
-  const existingNames = new Set(existing.map((s) => normalizeName(s.name)));
+  // Triple key: normalized name | normalized parent name | phone hash.
+  // Parsed rows carry the E.164 phone (hash it here); existing rows
+  // carry the stored hash directly — both end up at the same key.
+  const tripleOf = (name: string, parentName: string | null, phoneHash: string | null): string =>
+    `${normalizeName(name)}|${normalizeName(parentName ?? '')}|${phoneHash ?? ''}`;
+  const existingTriples = new Set(existing.map((s) => tripleOf(s.name, s.parent_name ?? null, s.parent_phone_hash ?? null)));
   const existingRolls = new Set(
     existing.map((s) => s.roll_no).filter((r): r is number => r !== null && r !== undefined),
   );
 
   for (const row of parsed) {
-    const nameNorm = normalizeName(row.name);
-    // R2-D (b): a shared parent phone is NOT a duplicate on its own —
-    // siblings legitimately share a parent number (the CSV import already
-    // treats phone-alone this way, and the canonical rule in SCHEMA.md /
-    // students/service.ts findDuplicate is name, or name+phone, never
-    // phone alone). Flagging phone-alone marked every sibling after the
-    // first "Duplicate?". Phone is still used for hashing/identity, just
-    // not as a standalone duplicate signal.
-    if (existingNames.has(nameNorm) || seenNames.has(nameNorm)) {
+    const rowKey = tripleOf(row.name, row.parent_name, row.parent_phone ? hashPhone(row.parent_phone) : null);
+    if (existingTriples.has(rowKey) || seenTriples.has(rowKey)) {
       row.duplicate = true;
-      row.duplicate_reason = 'duplicate_name';
+      row.duplicate_reason = 'already_enrolled';
     } else if (
       row.roll_no !== null &&
       (existingRolls.has(row.roll_no) || seenRolls.has(row.roll_no))
@@ -224,7 +235,7 @@ export function parseStudentList(rawText: string, existing: ExistingStudent[] = 
       row.duplicate_reason = 'duplicate_roll_no';
     }
 
-    seenNames.add(nameNorm);
+    seenTriples.add(rowKey);
     if (row.roll_no !== null) seenRolls.add(row.roll_no);
   }
   return parsed;

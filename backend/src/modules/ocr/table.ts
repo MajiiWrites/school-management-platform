@@ -17,7 +17,7 @@
 // shortened, reordered, merged or "improved" (same rule as parser.ts).
 import type { OcrWord } from './ocr-engine.js';
 import { assignSerialRolls, extractPhone, type ExistingStudent, type ParsedRow } from './parser.js';
-import { normalizeName, normalizePkPhone } from './phone.js';
+import { hashPhone, normalizeName, normalizePkPhone } from './phone.js';
 import { stripLeadingSerial } from '../../lib/student-names.js';
 
 export interface TableParseResult {
@@ -226,26 +226,30 @@ function assignColumn(left: number, starts: number[]): number {
   return col;
 }
 
-/** Same duplicate rules as parser.ts: same normalized name, or same roll no. */
+/** Same duplicate rules as parser.ts (2026-12-03): the exact triple —
+ * same normalized name + same parent name + same parent number. Same
+ * name alone is NOT a duplicate and is never flagged. */
 function flagDuplicates(rows: ParsedRow[], existing: ExistingStudent[]): ParsedRow[] {
-  const existingNames = new Set(existing.map((s) => normalizeName(s.name)));
+  const tripleOf = (name: string, parentName: string | null, phoneHash: string | null): string =>
+    `${normalizeName(name)}|${normalizeName(parentName ?? '')}|${phoneHash ?? ''}`;
+  const existingTriples = new Set(existing.map((s) => tripleOf(s.name, s.parent_name ?? null, s.parent_phone_hash ?? null)));
   const existingRolls = new Set(
     existing.map((s) => s.roll_no).filter((r): r is number => r !== null && r !== undefined),
   );
-  const seenNames = new Set<string>();
+  const seenTriples = new Set<string>();
   const seenRolls = new Set<number>();
   return rows.map((r) => {
-    const nameNorm = normalizeName(r.name);
+    const rowKey = tripleOf(r.name, r.parent_name, r.parent_phone ? hashPhone(r.parent_phone) : null);
     let duplicate = false;
     let duplicate_reason: string | null = null;
-    if (existingNames.has(nameNorm) || seenNames.has(nameNorm)) {
+    if (existingTriples.has(rowKey) || seenTriples.has(rowKey)) {
       duplicate = true;
-      duplicate_reason = 'duplicate_name';
+      duplicate_reason = 'already_enrolled';
     } else if (r.roll_no !== null && (existingRolls.has(r.roll_no) || seenRolls.has(r.roll_no))) {
       duplicate = true;
       duplicate_reason = 'duplicate_roll_no';
     }
-    seenNames.add(nameNorm);
+    seenTriples.add(rowKey);
     if (r.roll_no !== null) seenRolls.add(r.roll_no);
     return { ...r, duplicate, duplicate_reason };
   });

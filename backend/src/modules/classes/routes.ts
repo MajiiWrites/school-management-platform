@@ -101,3 +101,19 @@ classesRouter.post(
     res.json({ ok: true, data: { message: 'Attendance link revoked' } });
   }),
 );
+
+// Attendance link code (2026-12-03): admin-only. `code` is digits-only,
+// minimum 4 digits, no maximum length; `code: null` removes the code and
+// the link works without a code gate again. The code itself is never
+// stored or returned — only its hash.
+classesRouter.patch(
+  '/:id/attendance-code',
+  requireAdmin,
+  requirePermission('classes', 'update'),
+  asyncHandler(async (req, res) => {
+    const id = parseBody(z.object({ id: uuidSchema }), req.params).id;
+    const body = parseBody(z.object({ code: z.string().nullable() }), req.body);
+    const result = await service.setAttendanceCode(getDb(), schoolIdOf(req), id, body.code, req.user!.sub);
+    res.json({ ok: true, data: result });
+  }),
+);
