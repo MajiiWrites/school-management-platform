@@ -228,7 +228,7 @@ export default function MessagingTab() {
                     <li key={`${f.email}-${i}`} className="px-5 py-3 text-sm">
                       <p className="font-medium text-slate-800">{f.email}</p>
                       <p className="text-xs text-red-600">{f.error}</p>
-                      <p className="text-xs text-slate-400">{fmtDateTime(f.at)}</p>
+                      <p className="text-xs text-slate-500">{fmtDateTime(f.at)}</p>
                     </li>
                   ))}
                 </ul>

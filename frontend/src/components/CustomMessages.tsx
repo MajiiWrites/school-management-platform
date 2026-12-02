@@ -24,7 +24,7 @@ import Tooltip from './Tooltip'; // P8-TOUR: plain-word tooltip on "scheduled me
 import ConfirmDialog from '../components/ConfirmDialog';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or save messages. Please check your connection and try again.';
 }
 
 function draftStatusBadge(status: MessageDraftRow['status']) {

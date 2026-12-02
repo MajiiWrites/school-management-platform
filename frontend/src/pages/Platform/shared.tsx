@@ -5,7 +5,7 @@ import { ApiClientError } from '../../lib/api';
 import { Button, Modal, inputCls } from '../../components/ui';
 
 export function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not complete this admin action. Please check your connection and try again.';
 }
 
 /**

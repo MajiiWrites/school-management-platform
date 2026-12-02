@@ -10,7 +10,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import LiveSearchInput, { HighlightedText } from '../components/LiveSearchInput';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or save student records. Please check your connection and try again.';
 }
 
 /** The API masks phone numbers (+92 3XX XXXX123). A masked value is not a
@@ -344,7 +344,7 @@ export default function StudentsPanel({
                       </span>
                     ) : null}
                   </td>
-                  <td className="px-4 py-2.5">{statusBadge(s) ?? <span className="text-xs text-slate-400">Active</span>}</td>
+                  <td className="px-4 py-2.5">{statusBadge(s) ?? <span className="text-xs text-slate-500">Active</span>}</td>
                   <td className="px-4 py-2.5">
                     {s.parent_name ? <HighlightedText text={s.parent_name} query={search} /> : '—'}
                     {s.parent_name_ur ? <span className="urdu ml-2 text-slate-500">{s.parent_name_ur}</span> : null}

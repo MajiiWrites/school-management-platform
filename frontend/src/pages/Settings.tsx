@@ -17,7 +17,7 @@ import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner,
 import ConfirmDialog from '../components/ConfirmDialog';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or save settings. Please check your connection and try again.';
 }
 
 export default function SettingsPage() {
@@ -204,7 +204,7 @@ function SchoolSettingsTab() {
               right edge 423). Wrap the row and let the input shrink to
               the card width instead. */}
           <div className="flex flex-wrap items-center gap-3">
-            {s.logo_url ? <img src={s.logo_url} alt="School logo" className="h-12 max-w-[120px] rounded border border-slate-200 object-contain" /> : <span className="text-sm text-slate-400">No logo uploaded</span>}
+            {s.logo_url ? <img src={s.logo_url} alt="School logo" className="h-12 max-w-[120px] rounded border border-slate-200 object-contain" /> : <span className="text-sm text-slate-500">No logo uploaded</span>}
             <input
               type="file"
               accept="image/*"
@@ -779,7 +779,7 @@ function JobsTab() {
                 <div className="min-w-0">
                   <p className="font-medium">{labelOf(j.name)}</p>
                   <p className="text-slate-500">{j.description || `Runs ${j.schedule}`}</p>
-                  <p className="text-xs text-slate-400">Schedule: {j.schedule}</p>
+                  <p className="text-xs text-slate-500">Schedule: {j.schedule}</p>
                 </div>
                 <span className="text-right text-slate-600">
                   Last run: {fmtDateTime(mine?.last_run_at)}

@@ -173,16 +173,10 @@ export interface ResultSheetReviewRow {
 
 export interface OcrRow {
   name: string;
-  name_ur?: string;
   roll_no?: number | null;
   /** Parent name: from an "s/o ..." tail, or the Parents Name column of a table photo. */
   parent_name?: string | null;
-  /** Parent name in Urdu script (transliterated, editable on review). */
-  parent_name_ur?: string | null;
   parent_phone?: string;
-  confidence: number;
-  /** Second verification pass (different psm): 'match' | 'mismatch' | 'unverified'. */
-  verification?: 'match' | 'mismatch' | 'unverified';
   duplicate?: boolean;
   /** Why the row was flagged: 'duplicate_name' | 'duplicate_roll_no' (R2-D: 'duplicate_phone' no longer occurs). */
   duplicate_reason?: string | null;
@@ -195,7 +189,7 @@ export interface OcrUpload {
   warnings?: string[];
   /** Authenticated image endpoint for the zoomable review view. */
   image_url?: string;
-  /** Live stage while an upload runs ('processing' | 'reading' | 'verifying' | 'review' | 'failed'). */
+  /** Live stage while an upload runs ('processing' | 'reading' | 'review' | 'failed'). */
   status?: string;
 }
 

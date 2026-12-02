@@ -53,5 +53,12 @@ test('e2e: fixture image -> tesseract eng+urd -> parsed rows', async (t) => {
     if (found.get(name) !== phone) missing.push(`${name} (expected phone ${phone}, got ${found.get(name) ?? 'NOT FOUND'})`);
   }
   assert.deepEqual(missing, [], `Missing/mismatched rows:\n${missing.join('\n')}\nRaw text was:\n${ocr.raw_text}`);
-  assert.ok(rows.every((r) => r.confidence >= 0.5), 'every row should have confidence >= 0.5');
+  // Serial-order rolls: the 12 list rows get rolls 1..12 in list order,
+  // and no Urdu-name field is generated for any row.
+  assert.equal(rows.length, 12);
+  assert.deepEqual(
+    rows.map((r) => r.roll_no),
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+  );
+  assert.ok(rows.every((r) => !('name_ur' in r) && !('parent_name_ur' in r)));
 });

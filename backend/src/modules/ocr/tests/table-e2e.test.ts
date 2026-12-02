@@ -69,14 +69,20 @@ test('3-column table photo: table path recovers all 20 rows exactly', { skip: !h
     if (i !== 12) assert.equal(res.rows[i]!.parent_name, parent, `row ${i + 1} parent`);
   }
   // Known single-letter OCR misread: BOTH psm 11 and psm 3 read row 13's
-  // parent as "Faroog Ahmed" (the 'q' in "Farooq" comes out as 'g'), so the
-  // two passes agree and verification is 'match' — the row is NOT flagged.
-  // The review screen exists for exactly this: the admin sees the row next
-  // to the photo and corrects one letter before confirming. The row must
-  // still be present with its phone intact.
+  // parent as "Faroog Ahmed" (the 'q' in "Farooq" comes out as 'g').
+  // There is no second pass to flag it (single-pass OCR, 2026-12-02) —
+  // the review screen exists for exactly this: the admin sees the row
+  // next to the photo and corrects one letter before confirming. The row
+  // must still be present with its phone intact.
   assert.equal(res.rows[12]!.name, 'Omar Farooq');
   assert.equal(res.rows[12]!.parent_name, 'Faroog Ahmed');
   assert.equal(res.rows[12]!.parent_phone, '+923123456713');
+  // Serial-order rolls 1..20, and no Urdu-name/confidence fields on any row.
+  assert.deepEqual(
+    res.rows.map((r) => r.roll_no),
+    Array.from({ length: 20 }, (_, i) => i + 1),
+  );
+  assert.ok(res.rows.every((r) => !('name_ur' in r) && !('parent_name_ur' in r) && !('confidence' in r)));
   // No parent name may leak into a student name, and no row may be a
   // parent's name on its own (the column-major mis-parse the line parser
   // used to produce).
@@ -87,40 +93,18 @@ test('3-column table photo: table path recovers all 20 rows exactly', { skip: !h
   }
 });
 
-// Urdu names: every row carries the transliterated Urdu student + parent
-// name (dictionary + letter fallback; Sana → ثناء is the documented
-// ambiguous choice — see transliterate.test.ts).
-const EXPECTED_URDU: Array<[string, string]> = [
-  ['احمد خان', 'عمران خان'],
-  ['عائشہ ملک', 'طارق ملک'],
-  ['بلال حسین', 'زاہد حسین'],
-  ['فاطمہ نور', 'نور محمد'],
-  ['حمزہ علی', 'علی رضا'],
-  ['حنا شاہ', 'ساجد شاہ'],
-  ['عثمان طارق', 'طارق محمود'],
-  ['ثناء اقبال', 'اقبال احمد'],
-  ['زین عباس', 'عباس رضا'],
-  ['مریم سعید', 'سعید انور'],
-  ['حسن رضا', 'رضا حسین'],
-  ['اقراء جاوید', 'جاوید اختر'],
-  ['عمر فاروق', 'فروگ احمد'], // OCR reads the parent as "Faroog Ahmed" (known misread) — transliteration follows what OCR read; the admin corrects it to فاروق احمد on review.
-  ['لائبہ صدیقی', 'صدیق خان'],
-  ['طلحہ محمود', 'محمود علی'],
-  ['نور فاطمہ', 'خالد محمود'],
-  ['دانیال بٹ', 'راشد بٹ'],
-  ['اریبہ خان', 'نوید خان'],
-  ['سعد قریشی', 'اسلم قریشی'],
-  ['ماہ نور اسلم', 'اسلم پرویز'],
-];
+// Urdu names: none are generated any more (2026-12-02) — the OCR flow
+// keeps names exactly as read, in English, with no transliterated Urdu
+// student/parent name on any row. The transliterate module was deleted
+// the same day (unused — nothing called it any more).
 
-test('3-column table photo: Urdu names are transliterated for all 20 rows', { skip: !hasTesseract }, async () => {
+test('3-column table photo: no Urdu names are generated for any of the 20 rows', { skip: !hasTesseract }, async () => {
   const words = await runTesseractTsv(IMAGE, 'eng', '11', 180_000);
   const res = parseTableWords(words);
   assert.equal(res.rows.length, 20);
-  for (let i = 0; i < EXPECTED_URDU.length; i++) {
-    const [ur, parentUr] = EXPECTED_URDU[i]!;
-    assert.equal(res.rows[i]!.name_ur, ur, `row ${i + 1} Urdu name`);
-    assert.equal(res.rows[i]!.parent_name_ur, parentUr, `row ${i + 1} Urdu parent`);
+  for (let i = 0; i < res.rows.length; i++) {
+    assert.equal('name_ur' in res.rows[i]!, false, `row ${i + 1} must not carry name_ur`);
+    assert.equal('parent_name_ur' in res.rows[i]!, false, `row ${i + 1} must not carry parent_name_ur`);
   }
 });
 
@@ -135,11 +119,11 @@ test('3-column table photo: 1000px downscaled fast path still recovers all 20 ro
       assert.equal(res.rows[i]!.name, EXPECTED[i]![0], `row ${i + 1} name`);
       assert.equal(res.rows[i]!.parent_phone, EXPECTED[i]![2], `row ${i + 1} phone`);
     }
-    // The fast path must also be a CLEAN read (min confidence high enough
-    // for the early-exit rule to skip the verification pass).
-    assert.ok(
-      res.rows.every((r) => r.confidence >= 0.85),
-      `min row confidence ${Math.min(...res.rows.map((r) => r.confidence))} must be >= 0.85`,
+    // The fast path is the only path now: one 1000px read, no second
+    // verification pass, and the same serial-order rolls 1..20.
+    assert.deepEqual(
+      res.rows.map((r) => r.roll_no),
+      Array.from({ length: 20 }, (_, i) => i + 1),
     );
   } finally {
     await prep.cleanup();

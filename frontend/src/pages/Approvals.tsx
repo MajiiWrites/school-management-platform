@@ -14,7 +14,7 @@ import { fmtDateTime } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Modal, Pager, Spinner, Tabs, useToast } from '../components/ui';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or update approvals. Please check your connection and try again.';
 }
 
 export interface ApprovalRow {

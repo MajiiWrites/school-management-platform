@@ -16,7 +16,7 @@ import { Badge, Button, Card, EmptyState, ErrorBanner, Spinner, Tabs, useToast }
 import ConfirmDialog from '../components/ConfirmDialog';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or update deleted records. Please check your connection and try again.';
 }
 
 /** Soft-deletable entity types the backend supports (hardening/helpers.ts). */

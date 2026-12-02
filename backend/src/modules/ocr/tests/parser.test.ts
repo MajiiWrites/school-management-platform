@@ -65,32 +65,54 @@ test('parseLine: English row with roll + phone', () => {
   assert.equal(row.roll_no, 1);
   assert.equal(row.parent_phone, '+923012345678');
   assert.equal(row.parent_phone_masked, '+92 3XX XXXX678');
-  assert.ok(row.confidence >= 0.8);
 });
 
-test('parseLine: name-only row still parses with lower confidence', () => {
+test('parseLine: name-only row still parses', () => {
   const row = parseLine('Fatima Khan');
   assert.ok(row);
   assert.equal(row.name, 'Fatima Khan');
   assert.equal(row.roll_no, null);
   assert.equal(row.parent_phone, null);
-  assert.ok(row.confidence < 0.8);
 });
 
-test('parseLine: Urdu-only row keeps Urdu as name and name_ur', () => {
+test('parseLine: Urdu-only row keeps Urdu as name, with no Urdu-name field', () => {
   const row = parseLine('احمد رضا 0301-1122334');
   assert.ok(row);
   assert.equal(row.name, 'احمد رضا');
-  assert.equal(row.name_ur, 'احمد رضا');
+  assert.equal('name_ur' in row, false);
   assert.equal(row.parent_phone, '+923011122334');
 });
 
-test('parseLine: mixed Urdu + Latin keeps both', () => {
+test('parseLine: mixed Urdu + Latin keeps the Latin name, no Urdu-name field', () => {
   const row = parseLine('3. Ahmed Raza احمد رضا 0333-1112223');
   assert.ok(row);
   assert.equal(row.name, 'Ahmed Raza');
-  assert.equal(row.name_ur, 'احمد رضا');
+  assert.equal('name_ur' in row, false);
   assert.equal(row.roll_no, 3);
+});
+
+test('parseLine: bare serial without punctuation is stripped from the name', () => {
+  // The reported bug: "1 Ahmed Raza" kept the "1" in the name because the
+  // roll regex required punctuation ("1."). A bare leading serial is the
+  // same marker — strip it, keep it as the roll number.
+  const a = parseLine('1 Ahmed Raza 0301-2345678');
+  assert.equal(a?.name, 'Ahmed Raza');
+  assert.equal(a?.roll_no, 1);
+  const b = parseLine('10 Sana Iqbal');
+  assert.equal(b?.name, 'Sana Iqbal');
+  assert.equal(b?.roll_no, 10);
+  const d = parseLine('S.No. 4 Bilal Ahmed');
+  assert.equal(d?.name, 'Bilal Ahmed');
+  assert.equal(d?.roll_no, 4);
+  // NOTE: "Sr 1 Ahmed Raza" is intentionally NOT covered — the
+  // pre-existing header guard skips lines starting with "Sr" (a header
+  // row reads "Sr. No. | Student Name"), and real lists write serials as
+  // bare numbers ("1", "1."), never "Sr 1 ...". Weakening the guard for
+  // that contrived form would risk reading header rows as students.
+  // A name starting with letters is untouched — "Noor" is not a serial.
+  const e = parseLine('Noor Fatima 0301-2345678');
+  assert.equal(e?.name, 'Noor Fatima');
+  assert.equal(e?.roll_no, null);
 });
 
 test('parseLine: header and blank lines return null', () => {
@@ -122,10 +144,36 @@ test('parseStudentList flags duplicates vs existing students (name + phone + rol
   assert.equal(rows[4].duplicate_reason, null);
 });
 
-test('parseStudentList flags duplicate roll numbers', () => {
+test('parseStudentList assigns serial-order rolls, so repeated serials never flag duplicate_roll_no', () => {
+  // Rolls come from serial position (2026-12-02): the same "1." printed
+  // twice (an OCR misread) yields rolls 1 and 2, not a collision.
   const rows = parseStudentList('1. Ahmed Raza\n1. Fatima Khan', []);
-  assert.equal(rows[1].duplicate, true);
-  assert.equal(rows[1].duplicate_reason, 'duplicate_roll_no');
+  assert.equal(rows[0].roll_no, 1);
+  assert.equal(rows[1].roll_no, 2);
+  assert.equal(rows[1].duplicate, false);
+  assert.equal(rows[1].duplicate_reason, null);
+});
+
+test('parseStudentList continues rolls after the class existing max roll', () => {
+  const existing = [{ name: 'Old Student', roll_no: 5, parent_phone_hash: null }];
+  const rows = parseStudentList('1. Ahmed Raza\n2. Fatima Khan\n3. Bilal Ahmed', existing);
+  assert.deepEqual(
+    rows.map((r) => r.roll_no),
+    [6, 7, 8],
+  );
+  assert.ok(rows.every((r) => !r.duplicate));
+});
+
+test('parseStudentList continues rolls after a non-contiguous existing max roll', () => {
+  const existing = [
+    { name: 'A', roll_no: 1, parent_phone_hash: null },
+    { name: 'B', roll_no: 7, parent_phone_hash: null },
+  ];
+  const rows = parseStudentList('Ahmed Raza\nFatima Khan', existing);
+  assert.deepEqual(
+    rows.map((r) => r.roll_no),
+    [8, 9],
+  );
 });
 
 // R2-D (b): siblings sharing one parent number — in the same upload and
@@ -194,5 +242,5 @@ test('parseLine: "Ali s/o Ahmed" saves student "Ali" + parent "Ahmed"', () => {
 test('parseLine: Urdu name spelling is kept exactly as read', () => {
   const row = parseLine('2. محمد علی');
   assert.equal(row?.name, 'محمد علی');
-  assert.equal(row?.name_ur, 'محمد علی');
+  assert.equal('name_ur' in row, false);
 });

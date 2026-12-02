@@ -11,12 +11,14 @@ import { Badge, Card, EmptyState, Spinner, Tabs } from '../components/ui';
 import PortalInbox from '../components/PortalInbox';
 import DeveloperFooter from '../components/DeveloperFooter';
 import { Brand } from '../components/Brand';
+import { usePageMeta } from '../lib/pageMeta';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 type TabKey = 'attendance' | 'results' | 'fees' | 'timetable' | 'announcements' | 'homework' | 'messages';
 
 export default function ParentPortalPage() {
+  usePageMeta('Parent portal — آسان تعلیم', "See your child's attendance, fees and results.");
   const { token } = useParams<{ token: string }>();
   const [data, setData] = useState<ParentPortalData | null>(null);
   const [tab, setTab] = useState<TabKey>('attendance');
@@ -104,7 +106,7 @@ export default function ParentPortalPage() {
         {tab === 'messages' && token && <PortalInbox token={token} />}
       </div>
 
-      <p className="mt-4 text-center text-xs text-slate-400">
+      <p className="mt-4 text-center text-xs text-slate-500">
         Read-only — if anything looks wrong, contact the school office.
       </p>
       <DeveloperFooter />
@@ -169,7 +171,7 @@ function FeesTab({ data }: { data: ParentPortalData }) {
               Due Rs {f.amount_due.toLocaleString()} · Paid Rs {f.amount_paid.toLocaleString()}
               {balance > 0 ? ` · Balance Rs ${balance.toLocaleString()}` : ' · Fully paid'}
             </p>
-            {f.receipt_no && <p className="text-xs text-slate-400">Receipt {f.receipt_no}</p>}
+            {f.receipt_no && <p className="text-xs text-slate-500">Receipt {f.receipt_no}</p>}
           </li>
         );
       })}

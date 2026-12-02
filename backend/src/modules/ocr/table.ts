@@ -16,9 +16,8 @@
 // A name is kept EXACTLY as OCR read it — never corrected, translated,
 // shortened, reordered, merged or "improved" (same rule as parser.ts).
 import type { OcrWord } from './ocr-engine.js';
-import { extractPhone, type ExistingStudent, type ParsedRow } from './parser.js';
+import { assignSerialRolls, extractPhone, type ExistingStudent, type ParsedRow } from './parser.js';
 import { normalizeName, normalizePkPhone } from './phone.js';
-import { transliterateName } from './transliterate.js';
 
 export interface TableParseResult {
   /** True when a real table (≥2 columns, ≥2 data rows) was found. */
@@ -32,7 +31,6 @@ interface Cell {
   left: number;
   text: string;
   words: OcrWord[];
-  meanConf: number;
 }
 
 const HEADER_STUDENT_RE = /student/i;
@@ -117,12 +115,10 @@ export function splitRowIntoCells(rowWords: OcrWord[]): Cell[] {
 }
 
 function toCell(words: OcrWord[]): Cell {
-  const confs = words.map((w) => w.conf).filter((c) => c >= 0);
   return {
     left: Math.min(...words.map((w) => w.left)),
     text: words.map((w) => w.text).join(' ').replace(/\s+/g, ' ').trim(),
     words,
-    meanConf: confs.length > 0 ? confs.reduce((a, b) => a + b, 0) / confs.length : 0,
   };
 }
 
@@ -229,16 +225,6 @@ function assignColumn(left: number, starts: number[]): number {
   return col;
 }
 
-function confidenceOf(cells: Cell[]): number {
-  const confs = cells.flatMap((c) => c.words.map((w) => w.conf)).filter((c) => c >= 0);
-  if (confs.length === 0) return 0.5;
-  const mean = confs.reduce((a, b) => a + b, 0) / confs.length / 100;
-  const min = Math.min(...confs);
-  let conf = Math.min(0.98, Math.max(0.3, mean));
-  if (min < 60) conf = Math.min(conf, 0.65);
-  return Math.round(conf * 100) / 100;
-}
-
 /** Same duplicate rules as parser.ts: same normalized name, or same roll no. */
 function flagDuplicates(rows: ParsedRow[], existing: ExistingStudent[]): ParsedRow[] {
   const existingNames = new Set(existing.map((s) => normalizeName(s.name)));
@@ -287,7 +273,6 @@ export function parseTableWords(words: OcrWord[], existing: ExistingStudent[] = 
     } else if (isHeaderLikeRow(row.map((w) => w.text).join(' '))) {
       continue;
     }
-    const cells = splitRowIntoCells(row);
     // Assign each cell's words to columns; a cell straddling a gutter is
     // split word-by-word instead.
     const byCol: Map<number, OcrWord[]> = new Map();
@@ -320,48 +305,26 @@ export function parseTableWords(words: OcrWord[], existing: ExistingStudent[] = 
       const digits = cellText(rollIdx).replace(/\D/g, '');
       if (digits) roll_no = parseInt(digits, 10);
     }
-    const rowCells = cells;
     parsed.push({
       name,
-      // Table passes read English only, so the Urdu name is always the
-      // transliteration (dictionary + fallback) — editable on review.
-      name_ur: transliterateName(name),
       roll_no,
       parent_phone: parent_phone ?? null,
       parent_phone_masked: parent_phone ? maskOf(parent_phone) : null,
       parent_name: parentName || null,
-      parent_name_ur: parentName ? transliterateName(parentName) : null,
-      confidence: confidenceOf(rowCells),
     });
   }
   if (parsed.length < 2) return { detected: false, columns: roles, rows: [] };
+  // Rolls come from serial position (continuing after the class's existing
+  // max roll) — this overwrites any serial read from a roll column, and is
+  // assigned before duplicate flagging so a misread serial can never flag
+  // a roll collision.
+  assignSerialRolls(parsed, existing);
   return { detected: true, columns: roles, rows: flagDuplicates(parsed, existing) };
 }
 
 function maskOf(normalized: string): string {
   const digits = normalized.replace(/\D/g, '');
   return `+92 3XX XXXX${digits.slice(-3)}`;
-}
-
-/**
- * Second verification pass for table rows: names read by BOTH table passes
- * are 'match'; Latin names the verification pass did not read are
- * 'mismatch' (confidence capped at 0.55, highlighted on review);
- * 'unverified' when no verification read was possible.
- */
-export function applyTableVerification(
-  primary: ParsedRow[],
-  verifiedNames: Set<string> | null,
-): ParsedRow[] {
-  if (verifiedNames === null) {
-    return primary.map((r) => ({ ...r, verification: 'unverified' as const }));
-  }
-  return primary.map((r) => {
-    const hasLatinName = /[A-Za-z]/.test(r.name);
-    if (!hasLatinName) return { ...r, verification: 'unverified' as const };
-    if (verifiedNames.has(normalizeName(r.name))) return { ...r, verification: 'match' as const };
-    return { ...r, verification: 'mismatch' as const, confidence: Math.min(r.confidence, 0.55) };
-  });
 }
 
 /**
@@ -401,18 +364,16 @@ export function parseTableTextLines(rawText: string, existing: ExistingStudent[]
     const parent_phone = phoneRaw ? normalizePkPhone(phoneRaw) : null;
     rows.push({
       name,
-      // Re-derived deterministically from the Latin name — the stored pipe
-      // format carries no Urdu, and transliteration is deterministic, so a
-      // re-opened review shows the same Urdu names as the first one.
-      name_ur: transliterateName(name),
       roll_no: null,
       parent_phone: parent_phone ?? null,
       parent_phone_masked: parent_phone ? maskOf(parent_phone) : null,
       parent_name: parentName,
-      parent_name_ur: parentName ? transliterateName(parentName) : null,
-      confidence: 0.9,
     });
   }
   if (rows.length === 0) return null;
+  // The stored pipe format carries no rolls — re-assign serial-order
+  // rolls (continuing after the class's existing max roll), same as a
+  // fresh parse, so a re-opened review matches the first one.
+  assignSerialRolls(rows, existing);
   return flagDuplicates(rows, existing);
 }

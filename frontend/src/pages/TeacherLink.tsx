@@ -6,6 +6,7 @@ import { Badge, Button, Card, EmptyState, Spinner } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 import DeveloperFooter from '../components/DeveloperFooter';
 import { Brand } from '../components/Brand';
+import { usePageMeta } from '../lib/pageMeta';
 import { cx } from '../lib/utils';
 
 type StatusMap = Record<string, AttendanceStatus>;
@@ -23,6 +24,7 @@ function cacheKey(token: string): string {
 }
 
 export default function TeacherLinkPage() {
+  usePageMeta('Teacher attendance link — آسان تعلیم', 'Take class attendance from your teacher link — no login needed.');
   const { token } = useParams<{ token: string }>();
   const [data, setData] = useState<TeacherLinkData | null>(null);
   const [statuses, setStatuses] = useState<StatusMap>({});
@@ -192,7 +194,7 @@ export default function TeacherLinkPage() {
               Saved on this device — will be sent to the school when you are back online.
             </p>
           )}
-          <p className="mt-4 text-xs text-slate-400">
+          <p className="mt-4 text-xs text-slate-500">
             Attendance for this class today is locked. If something is wrong, ask the school admin to unlock it.
           </p>
         </Card>
@@ -232,7 +234,7 @@ export default function TeacherLinkPage() {
                 return (
                   <li key={s.id} className="rounded-xl border border-slate-200 bg-white p-3">
                     <div className="flex items-center gap-3">
-                      <span className="w-6 text-sm font-medium text-slate-400">{s.roll_no ?? i + 1}</span>
+                      <span className="w-6 text-sm font-medium text-slate-500">{s.roll_no ?? i + 1}</span>
                       <span className="flex-1 text-sm font-medium text-slate-900">{s.name}</span>
                     </div>
                     <div className="mt-2 grid grid-cols-2 gap-1.5">
@@ -288,7 +290,7 @@ export default function TeacherLinkPage() {
               Saved on this device — will be sent when you are back online.
             </p>
           )}
-          <p className="mt-3 text-center text-xs text-slate-400">
+          <p className="mt-3 text-center text-xs text-slate-500">
             One submission per class per day. Only the admin can unlock it afterwards.
           </p>
         </>

@@ -12,7 +12,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import StudentsPanel from './StudentsPanel';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or save classes. Please check your connection and try again.';
 }
 
 export default function ClassesPage() {

@@ -6,8 +6,15 @@
 // failed ~1s after attach. The unit harness uses a fake in-memory DB with
 // no CHECK, so it never caught this — this test ties the TS status union
 // to the SQL constraint: the LATEST ocr_uploads_status_check definition
-// across all migrations must allow exactly the statuses the service
-// writes. Run with the OCR harness (node:test, sequential).
+// across all migrations must allow every status the service writes.
+// Run with the OCR harness (node:test, sequential).
+//
+// 2026-12-02: the 'verifying' stage was REMOVED from the service (the
+// second verification pass is gone — single-pass OCR). The SQL CHECK is
+// intentionally left wider (it still allows 'verifying'): no migration
+// is run for this change, and a superset constraint is harmless — the
+// service simply never writes 'verifying' any more. So this test asserts
+// a SUBSET relationship (every TS status allowed by SQL), not equality.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -47,12 +54,14 @@ function tsStatuses(): string[] {
 test('ocr_uploads CHECK allows every status the service writes', () => {
   const sql = sqlStatuses().sort();
   const ts = tsStatuses().sort();
+  const missing = ts.filter((s) => !sql.includes(s));
   assert.deepEqual(
-    sql,
-    ts,
-    `SQL CHECK (${sql.join(', ')}) != service status union (${ts.join(', ')}). ` +
+    missing,
+    [],
+    `Service writes status(es) the SQL CHECK rejects: ${missing.join(', ')}. ` +
+      `SQL allows (${sql.join(', ')}), service writes (${ts.join(', ')}). ` +
       'Widen the constraint in a new migration when adding a status.',
   );
   assert.ok(sql.includes('reading'), "CHECK must allow 'reading'");
-  assert.ok(sql.includes('verifying'), "CHECK must allow 'verifying'");
+  assert.ok(!ts.includes('verifying'), "service must not write 'verifying' any more (second pass removed 2026-12-02)");
 });

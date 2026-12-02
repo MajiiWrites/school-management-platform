@@ -10,10 +10,8 @@ import {
   parseTableWords,
   parseTableTextLines,
   tableRowsToText,
-  applyTableVerification,
 } from '../table.js';
 import type { OcrWord } from '../ocr-engine.js';
-import { normalizeName } from '../phone.js';
 
 function w(text: string, left: number, top: number, width = 70, height = 24, conf = 96): OcrWord {
   return { text, conf, left, top, width, height, line: 0 };
@@ -79,6 +77,15 @@ test('parseTableWords reads a 3-column table exactly (header skipped)', () => {
   assert.equal(res.rows[1]!.name, 'Ayesha Malik');
   assert.equal(res.rows[1]!.parent_name, 'Tariq Malik');
   assert.equal(res.rows[1]!.parent_phone, '+923012345602');
+  // Serial-order rolls: 1st row → 1, 2nd row → 2 (empty class).
+  assert.equal(res.rows[0]!.roll_no, 1);
+  assert.equal(res.rows[1]!.roll_no, 2);
+});
+
+test('parseTableWords continues rolls after the class existing max roll', () => {
+  const res = parseTableWords([...HEADER, ...ROW1, ...ROW2], [{ name: 'Old Student', roll_no: 4 }]);
+  assert.equal(res.rows[0]!.roll_no, 5);
+  assert.equal(res.rows[1]!.roll_no, 6);
 });
 
 test('parseTableWords: missing phone becomes null (review shows "-")', () => {
@@ -162,20 +169,14 @@ test('pipe format round-trips: tableRowsToText -> parseTableTextLines', () => {
   assert.equal(back![0]!.parent_name, 'Imran Khan');
   assert.equal(back![0]!.parent_phone, '+923001234501');
   assert.equal(back![2]!.parent_phone, null);
+  // Re-parsed rows get the same serial-order rolls as a fresh parse.
+  assert.deepEqual(
+    back!.map((r) => r.roll_no),
+    [1, 2, 3],
+  );
 });
 
 test('parseTableTextLines returns null for plain OCR text (fallback)', () => {
   assert.equal(parseTableTextLines('1. Ahmed Raza 0301-2345678\n2. Fatima Khan'), null);
   assert.equal(parseTableTextLines(''), null);
-});
-
-test('applyTableVerification marks match / mismatch / unverified', () => {
-  const res = parseTableWords([...HEADER, ...ROW1, ...ROW2]);
-  const verified = new Set([normalizeName('Ahmed Khan')]);
-  const out = applyTableVerification(res.rows, verified);
-  assert.equal(out[0]!.verification, 'match');
-  assert.equal(out[1]!.verification, 'mismatch');
-  assert.ok(out[1]!.confidence <= 0.55);
-  const unv = applyTableVerification(res.rows, null);
-  assert.ok(unv.every((r) => r.verification === 'unverified'));
 });

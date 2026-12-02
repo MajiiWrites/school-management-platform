@@ -87,7 +87,6 @@ const server = app.listen(PORT, async () => {
     // 3. Confirm (edit one name, drop the phone of another)
     const rows = up.data.rows.map((r: any) => ({
       name: r.name,
-      name_ur: r.name_ur,
       roll_no: r.roll_no,
       parent_phone: r.parent_phone,
     }));

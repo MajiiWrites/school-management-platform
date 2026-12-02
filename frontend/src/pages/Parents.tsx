@@ -7,7 +7,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import type { FormEvent } from 'react';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load parent records. Please check your connection and try again.';
 }
 
 interface ParentImportPreviewItem {

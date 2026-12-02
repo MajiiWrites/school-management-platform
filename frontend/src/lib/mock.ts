@@ -204,12 +204,9 @@ export async function mockRequest<T>(path: string, method: string, body?: unknow
       raw_text: '1 Ahmed Raza 03001234567\n2 Fatima Noor 03007654321',
       rows: STUDENTS.slice(0, 3).map((s) => ({
         name: s.name,
-        name_ur: s.name_ur,
         roll_no: s.roll_no,
         parent_name: s.parent_name,
-        parent_name_ur: s.parent_name === 'Muhammad Raza' ? 'محمد رضا' : s.parent_name === 'Abdul Noor' ? 'عبد النور' : null,
         parent_phone: s.parent_phone ?? undefined,
-        confidence: 0.93,
         duplicate: false,
       })),
       warnings: [],

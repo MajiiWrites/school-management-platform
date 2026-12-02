@@ -14,7 +14,7 @@ import { Badge, Button, EmptyState, Field, inputCls, Modal, Pager, Spinner, useT
 import ConfirmDialog from '../components/ConfirmDialog';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or save results. Please check your connection and try again.';
 }
 
 const LOW_CONFIDENCE = 0.7;

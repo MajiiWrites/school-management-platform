@@ -11,6 +11,8 @@ import TeacherLinkPage from './pages/TeacherLink';
 import ParentPortalPage from './pages/ParentPortal'; // public parent link at `/p/:token` (entry chunk — first paint for token users)
 import AdmissionsFormPage from './pages/AdmissionsForm'; // public inquiry form at `/admissions/:slug` (entry chunk)
 import HomePage from './pages/Home'; // public landing page at `/` (entry chunk — first paint for logged-out visitors)
+import PrivacyPolicyPage from './pages/PrivacyPolicy'; // public legal page (entry chunk)
+import TermsPage from './pages/Terms'; // public legal page (entry chunk)
 import { LanguageProvider } from './lib/i18n';
 import { useIsCollege } from './lib/college';
 import { CollegeNotAvailable } from './components/CollegeReportCard';
@@ -161,6 +163,8 @@ export default function App() {
         <Route path="/verify-email" element={<VerifyEmailPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/privacy" element={<PrivacyPolicyPage />} />
+        <Route path="/terms" element={<TermsPage />} />
         <Route path="/t/:token" element={<TeacherLinkPage />} />
         <Route path="/p/:token" element={<ParentPortalPage />} />
         <Route path="/admissions/:slug" element={<AdmissionsFormPage />} />

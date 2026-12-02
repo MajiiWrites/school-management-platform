@@ -6,14 +6,11 @@ import { Badge, Button, Card, EmptyState, ErrorBanner, Spinner, useToast } from 
 import ConfirmDialog from '../components/ConfirmDialog';
 import ImageZoom from '../components/ImageZoom';
 
-/** OCR confidence below this is flagged for manual review. */
-export const OCR_LOW_CONFIDENCE_THRESHOLD = 0.7;
-
 function errText(e: unknown): string {
   // Plain Errors carry the real user-facing message (e.g. 'Reading failed
   // on the server — try a clearer photo'); returning a generic string here
-  // hid the cause behind "Something went wrong." (2026-11-07 regression).
-  return e instanceof Error ? e.message : 'Something went wrong.';
+  // hid the cause behind a generic fallback (2026-11-07 regression).
+  return e instanceof Error ? e.message : 'Could not read this result. Please try again with a clearer photo.';
 }
 
 /** Human-readable reason for a "Duplicate?" flag, so the badge explains
@@ -39,8 +36,8 @@ export default function OcrReviewPage() {
   const [pendingRemoveRow, setPendingRemoveRow] = useState<number | null>(null);
   // Live progress while an upload runs: the server returns 202 immediately
   // and processes in the background, so the page polls the upload status
-  // (reading → verifying → review) instead of showing a dead spinner.
-  const [stage, setStage] = useState<'uploading' | 'reading' | 'verifying' | null>(null);
+  // (reading → review) instead of showing a dead spinner.
+  const [stage, setStage] = useState<'uploading' | 'reading' | null>(null);
   const [elapsed, setElapsed] = useState(0);
   // Stops the poll loop if the admin navigates away mid-upload.
   const pollCancelled = useRef(false);
@@ -121,7 +118,7 @@ export default function OcrReviewPage() {
         if (current.status === 'failed') {
           throw new Error('Reading failed on the server — try a clearer, well-lit photo.');
         }
-        setStage(current.status === 'verifying' ? 'verifying' : 'reading');
+        setStage('reading');
         await new Promise((r) => setTimeout(r, 2000));
       }
       if (!data) {
@@ -145,15 +142,17 @@ export default function OcrReviewPage() {
   };
 
   const removeRow = (i: number) => setRows((rs) => rs.filter((_, j) => j !== i));
-  const addRow = () => setRows((rs) => [...rs, { name: '', roll_no: null, confidence: 1, duplicate: false }]);
+  const addRow = () => setRows((rs) => {
+    // A hand-added row continues the serial order after the last row.
+    const nextRoll = rs.reduce((m, r) => Math.max(m, r.roll_no ?? 0), 0) + 1;
+    return [...rs, { name: '', roll_no: nextRoll, duplicate: false }];
+  });
 
   const duplicates = rows.filter((r, i) => {
     const name = r.name.trim().toLowerCase();
     return name !== '' && rows.findIndex((x) => x.name.trim().toLowerCase() === name) !== i;
   }).length;
 
-  const lowConfidenceCount = rows.filter((r) => r.confidence < OCR_LOW_CONFIDENCE_THRESHOLD).length;
-  const unverifiedCount = rows.filter((r) => r.verification === 'mismatch').length;
   const missingPhoneCount = rows.filter((r) => !r.parent_phone?.trim()).length;
 
   const confirmSave = () => {
@@ -198,8 +197,8 @@ export default function OcrReviewPage() {
         </button>
         <h1 className="mt-1 text-2xl font-bold text-slate-900">Upload student list (OCR)</h1>
         <p className="text-sm text-slate-500">
-          Take a photo of the handwritten or printed class list. We read the names (English and Urdu) — you review and fix
-          everything before anything is saved.
+          Take a photo of the handwritten or printed class list. We read the names and parent phone numbers as
+          written on the list — you review and fix everything before anything is saved.
         </p>
       </div>
 
@@ -208,10 +207,6 @@ export default function OcrReviewPage() {
       {upload && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800" role="alert">
           ⚠️ Review before saving — OCR may contain errors. Nothing is saved until you confirm.
-          {lowConfidenceCount > 0
-            ? ` ${lowConfidenceCount} row(s) below ${Math.round(OCR_LOW_CONFIDENCE_THRESHOLD * 100)}% confidence are highlighted — check them carefully.`
-            : ' All rows are above the confidence threshold.'}
-          {unverifiedCount > 0 && ` ${unverifiedCount} name(s) were not confirmed by the second OCR pass — compare them with the photo.`}
           {missingPhoneCount > 0 && ` ${missingPhoneCount} row(s) have no parent number (shown as —); they will appear under Parents → Missing number, and SMS will skip them.`}
         </div>
       )}
@@ -233,7 +228,8 @@ export default function OcrReviewPage() {
           <p className="mt-1 text-sm text-slate-500">
             Clear, well-lit photos work best. Roll numbers and parent phone numbers are picked up when present.
             Tables with Student / Parent / Number columns are read column by column.
-            Names are kept exactly as written on the list — nothing is corrected or re-spelled.
+            Names are kept exactly as written on the list — nothing is corrected or re-spelled. Serial numbers
+            (Sr#) are removed from names and used as roll numbers, continuing after the class's existing rolls.
           </p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <Button disabled={uploading} onClick={() => galleryRef.current?.click()}>
@@ -266,24 +262,22 @@ export default function OcrReviewPage() {
               }}
             />
           </div>
-          <p className="mt-3 text-xs text-slate-400">
+          <p className="mt-3 text-xs text-slate-500">
             On phones, “Take a Photo” opens the camera directly; on a computer it opens the file picker — both go through the same check.
           </p>
           {uploading && (
             <div className="mx-auto mt-4 max-w-sm space-y-2 text-left">
               <Spinner
                 label={
-                  stage === 'verifying'
-                    ? 'Verifying names against a second read…'
-                    : stage === 'reading'
-                      ? 'Reading your list…'
-                      : 'Uploading photo…'
+                  stage === 'reading'
+                    ? 'Reading your list…'
+                    : 'Uploading photo…'
                 }
               />
               <div className="flex items-center gap-1" aria-label="Upload progress">
-                {(['Upload', 'Reading', 'Verifying', 'Review'] as const).map((label, i) => {
+                {(['Upload', 'Reading', 'Review'] as const).map((label, i) => {
                   const step = i + 1;
-                  const current = stage === 'uploading' ? 1 : stage === 'reading' ? 2 : stage === 'verifying' ? 3 : 1;
+                  const current = stage === 'uploading' ? 1 : stage === 'reading' ? 2 : 1;
                   const done = step < current;
                   const active = step === current;
                   return (
@@ -291,12 +285,12 @@ export default function OcrReviewPage() {
                       <div
                         className={`h-2 w-full rounded-full ${done ? 'bg-brand-600' : active ? 'bg-brand-400' : 'bg-slate-200'}`}
                       />
-                      <span className={`text-[10px] ${active ? 'font-semibold text-brand-700' : 'text-slate-400'}`}>{label}</span>
+                      <span className={`text-[10px] ${active ? 'font-semibold text-brand-700' : 'text-slate-500'}`}>{label}</span>
                     </div>
                   );
                 })}
               </div>
-              <p className="text-center text-xs text-slate-400">
+              <p className="text-center text-xs text-slate-500">
                 {elapsed}s elapsed — lists with many students take longer on the first upload while the server wakes up.
               </p>
             </div>
@@ -310,7 +304,6 @@ export default function OcrReviewPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="blue">{rows.length} rows found</Badge>
               {duplicates > 0 && <Badge tone="amber">{duplicates} possible duplicate(s)</Badge>}
-              <Badge tone="slate">Low-confidence rows are marked — please check them</Badge>
               <button className="ml-auto text-sm font-medium text-brand-700 hover:underline" onClick={() => setShowRaw((v) => !v)}>
                 {showRaw ? 'Hide raw OCR text' : 'Show raw OCR text'}
               </button>
@@ -344,60 +337,42 @@ export default function OcrReviewPage() {
             />
           ) : (
             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-              <table className="w-full min-w-[780px] text-sm">
+              <table className="w-full min-w-[640px] text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
                     <th className="px-3 py-3">#</th>
-                    <th className="px-3 py-3">Name (English)</th>
+                    <th className="px-3 py-3">Name</th>
                     <th className="px-3 py-3">Parent name</th>
-                    <th className="px-3 py-3">Name (Urdu)</th>
                     <th className="px-3 py-3">Roll</th>
                     <th className="px-3 py-3">Parent phone</th>
-                    <th className="px-3 py-3">Confidence</th>
                     <th className="px-3 py-3"></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {rows.map((r, i) => {
-                    const lowConf = r.confidence < OCR_LOW_CONFIDENCE_THRESHOLD;
                     return (
-                    <tr key={i} className={lowConf ? 'bg-red-50' : r.duplicate ? 'bg-amber-50' : ''} title={lowConf ? `Low confidence (${Math.round(r.confidence * 100)}%) — please check this row before saving.` : undefined}>
+                    <tr key={i} className={r.duplicate ? 'bg-amber-50' : ''}>
                       <td className="px-3 py-2 text-slate-500">{i + 1}</td>
                       <td className="px-3 py-2">
                         <input
-                          className={`w-full rounded border px-2 py-1 text-sm ${lowConf ? 'border-red-400 bg-red-50' : 'border-slate-300'}`}
+                          className="w-full min-w-[180px] rounded border border-slate-300 px-2 py-1 text-sm"
                           value={r.name}
+                          title={r.name}
                           onChange={(e) => updateRow(i, { name: e.target.value })}
                           placeholder="Student name" autoComplete="off" />
                       </td>
                       <td className="px-3 py-2">
                         <input
-                          className={`w-full rounded border px-2 py-1 text-sm ${lowConf ? 'border-red-400 bg-red-50' : 'border-slate-300'}`}
+                          className="w-full min-w-[180px] rounded border border-slate-300 px-2 py-1 text-sm"
                           value={r.parent_name ?? ''}
                           onChange={(e) => updateRow(i, { parent_name: e.target.value || null })}
                           placeholder="Parent name"
                           title="Father/guardian name as written on the list (from an “s/o …” tail or the Parents Name column) — saved as the parent name, not part of the student's name."
                           autoComplete="off" />
-                        <input
-                          className={`urdu mt-1 w-full rounded border px-2 py-1 text-sm ${lowConf ? 'border-red-400 bg-red-50' : 'border-slate-300'}`}
-                          dir="rtl"
-                          value={r.parent_name_ur ?? ''}
-                          onChange={(e) => updateRow(i, { parent_name_ur: e.target.value || null })}
-                          placeholder="والد کا نام"
-                          title="Parent name in Urdu script (filled in automatically from the English name) — fix the spelling here if it is off."
-                          autoComplete="off" />
                       </td>
                       <td className="px-3 py-2">
                         <input
-                          className={`urdu w-full rounded border px-2 py-1 text-sm ${lowConf ? 'border-red-400 bg-red-50' : 'border-slate-300'}`}
-                          dir="rtl"
-                          value={r.name_ur ?? ''}
-                          onChange={(e) => updateRow(i, { name_ur: e.target.value })}
-                          placeholder="نام" autoComplete="off" />
-                      </td>
-                      <td className="px-3 py-2">
-                        <input
-                          className={`w-16 rounded border px-2 py-1 text-sm ${lowConf ? 'border-red-400 bg-red-50' : 'border-slate-300'}`}
+                          className="w-16 rounded border border-slate-300 px-2 py-1 text-sm"
                           type="number"
                           min={1}
                           value={r.roll_no ?? ''}
@@ -405,7 +380,7 @@ export default function OcrReviewPage() {
                       </td>
                       <td className="px-3 py-2">
                         <input
-                          className={`w-36 rounded border px-2 py-1 font-mono text-sm ${lowConf ? 'border-red-400 bg-red-50' : 'border-slate-300'}`}
+                          className="w-36 rounded border border-slate-300 px-2 py-1 font-mono text-sm"
                           value={r.parent_phone ?? ''}
                           onChange={(e) => updateRow(i, { parent_phone: e.target.value })}
                           placeholder="— no number"
@@ -413,21 +388,6 @@ export default function OcrReviewPage() {
                           autoComplete="off" />
                       </td>
                       <td className="px-3 py-2">
-                        {lowConf ? (
-                          <Badge tone="red">{Math.round(r.confidence * 100)}% — check</Badge>
-                        ) : (
-                          <span className="text-xs text-slate-500">{Math.round(r.confidence * 100)}%</span>
-                        )}
-                        {r.verification === 'mismatch' && (
-                          <span title="The second OCR pass (different settings) did not read this name — compare it with the photo.">
-                            <Badge tone="red">2nd pass ✗</Badge>
-                          </span>
-                        )}
-                        {r.verification === 'match' && (
-                          <span title="The second OCR pass read this name too.">
-                            <Badge tone="green">2nd pass ✓</Badge>
-                          </span>
-                        )}
                         {r.duplicate && (
                           <span title={duplicateLabel(r.duplicate_reason)}>
                             <Badge tone="amber">Duplicate?</Badge>
@@ -461,7 +421,7 @@ export default function OcrReviewPage() {
       <ConfirmDialog
         open={confirmingSave}
         title="Save these students?"
-        message={`Are you sure? This will add ${rows.filter((r) => r.name.trim()).length} student(s) to this class from the OCR draft${lowConfidenceCount > 0 ? `, including ${lowConfidenceCount} low-confidence row(s) below ${Math.round(OCR_LOW_CONFIDENCE_THRESHOLD * 100)}% confidence — please check them first` : ''}. Nothing has been saved yet; this is the step that saves them.`}
+        message={`Are you sure? This will add ${rows.filter((r) => r.name.trim()).length} student(s) to this class from the OCR draft. Nothing has been saved yet; this is the step that saves them.`}
         confirmLabel={`Save ${rows.filter((r) => r.name.trim()).length} students`}
         tone="primary"
         busy={saving}

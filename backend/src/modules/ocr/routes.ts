@@ -103,7 +103,7 @@ export function createOcrRouter(deps: OcrRouterDeps): Router {
   // until status is 'review' (rows + warnings) or 'failed'. The old
   // blocking POST held the request open for the whole OCR run (minutes on
   // the free tier) with a dead spinner; the staged statuses now drive a
-  // real progress display (uploading → reading → verifying → review).
+  // real progress display (uploading → reading → review).
   router.post(
     '/classes/:id/ocr-upload',
     deps.auth,

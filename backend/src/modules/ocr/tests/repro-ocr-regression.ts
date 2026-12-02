@@ -43,8 +43,6 @@ async function main(): Promise<void> {
     const fixed = result.rows.map((r) => ({
       ...r,
       parent_name: r.parent_name === 'Faroog Ahmed' ? 'Farooq Ahmed' : r.parent_name,
-      parent_name_ur:
-        r.parent_name_ur === 'فروگ احمد' ? 'فاروق احمد' : r.parent_name_ur,
     }));
     const confirmed = await service.confirmRows(school.id, klass.id, upload_id, null, fixed as never);
     console.log('confirmRows:', JSON.stringify(confirmed));
@@ -55,8 +53,10 @@ async function main(): Promise<void> {
     });
     console.log('students saved:', students.length);
     console.log('sample:', JSON.stringify(students.slice(0, 2)));
-    const withUrdu = students.filter((s) => s.nameUr && s.parentNameUr).length;
-    console.log('students with BOTH Urdu names:', withUrdu, '/', students.length);
+    // OCR uploads never populate Urdu names (2026-12-02): every saved
+    // student must have null nameUr/parentNameUr.
+    const withUrdu = students.filter((s) => s.nameUr || s.parentNameUr).length;
+    console.log('students with ANY Urdu name (must be 0):', withUrdu, '/', students.length);
   } catch (err) {
     console.log('processUpload THREW after', (Date.now() - t0) / 1000, 's');
     console.log('ERROR NAME:', (err as Error)?.name);

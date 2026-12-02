@@ -10,7 +10,7 @@ import TemplateManager from '../components/TemplateManager';
 import WhatsAppSendPanel, { type WhatsAppLinkItem } from '../components/WhatsAppSendPanel';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load messages. Please check your connection and try again.';
 }
 
 /** Log rows carry two fields the shared type does not declare yet

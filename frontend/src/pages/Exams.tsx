@@ -11,7 +11,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import { EXAM_TYPE_LABELS } from '../lib/types';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or save exams. Please check your connection and try again.';
 }
 
 export default function ExamsPage() {
@@ -349,7 +349,7 @@ export default function ExamsPage() {
                     <Badge tone={g.is_passing ? 'green' : 'red'}>{g.grade}</Badge>
                     <span>{g.min_marks}–{g.max_marks} marks</span>
                     <span className="text-slate-500">GPA {g.gpa_points} · {g.is_passing ? 'Passing' : 'Failing'}</span>
-                    <span className="text-slate-400">{g.class_id ? `Class ${classes.find((c) => c.id === g.class_id)?.name}-${classes.find((c) => c.id === g.class_id)?.section}` : 'School default'}</span>
+                    <span className="text-slate-500">{g.class_id ? `Class ${classes.find((c) => c.id === g.class_id)?.name}-${classes.find((c) => c.id === g.class_id)?.section}` : 'School default'}</span>
                     <Button variant="ghost" onClick={() => setPendingDelete({ kind: 'scale', id: g.id, label: g.grade })}>Delete</Button>
                   </li>
                 ))}

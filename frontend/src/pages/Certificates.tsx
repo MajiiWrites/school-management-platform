@@ -17,7 +17,7 @@ import { useLanguage } from '../lib/i18n';
 import { fmtDateTz } from '../lib/utils';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or create certificates. Please check your connection and try again.';
 }
 
 interface StudentLite {
@@ -324,7 +324,7 @@ export default function CertificatesPage() {
           )}
         </div>
         {idCardIssuedAt && <p className="mt-3 text-sm text-slate-600">ID card issued on {fmtDateTz(idCardIssuedAt)}.</p>}
-        {studentDetail && <p className="mt-1 text-xs text-slate-400">Student record: {studentDetail.name} · Class {klass ? `${klass.name}-${klass.section}` : '—'}</p>}
+        {studentDetail && <p className="mt-1 text-xs text-slate-500">Student record: {studentDetail.name} · Class {klass ? `${klass.name}-${klass.section}` : '—'}</p>}
       </Card>
 
       {!studentId ? (

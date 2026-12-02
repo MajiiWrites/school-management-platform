@@ -18,10 +18,10 @@ const NAV: { to: string; labelKey: string; icon: string; roles: Role[]; collegeO
   // Platform Admin panel (2026-11-20) — platform_admin only, first in
   // the sidebar so the owner finds it immediately.
   { to: '/platform', labelKey: 'platform-admin', icon: '🛡️', roles: ['platform_admin'], main: true },
-  // Main options (2026-11-29 redesign): the sidebar shows ONLY these.
-  // Everything else renders behind the "More" toggle — no route is
-  // deleted, so approvals, recycle bin, settings and security stay
-  // reachable. `main` is a display flag only; navForRole still returns
+  // Main options: the sidebar shows ONLY the `main` entries (2026-12-02
+  // decision: the "More" toggle is removed). No route is deleted, so
+  // approvals, recycle bin, settings and security stay reachable by
+  // direct link. `main` is a display flag only; navForRole still returns
   // the full role-filtered list.
   { to: '/dashboard', labelKey: 'dashboard', icon: '▦', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
   { to: '/classes', labelKey: 'classes', icon: '▤', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
@@ -39,7 +39,7 @@ const NAV: { to: string; labelKey: string; icon: string; roles: Role[]; collegeO
   { to: '/college/programs', labelKey: 'college-programs', icon: '🎓', roles: ['admin', 'clerk', 'principal', 'platform_admin'], collegeOnly: true },
   // 6C-1: sessions / exams / timetable / staff & payroll.
   { to: '/sessions', labelKey: 'sessions', icon: '🗓', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
-  { to: '/exams', labelKey: 'exams', icon: '📝', roles: ['admin', 'clerk', 'principal', 'platform_admin'] },
+  { to: '/exams', labelKey: 'exams', icon: '📝', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
   { to: '/timetable', labelKey: 'timetable', icon: '🕘', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
   { to: '/staff', labelKey: 'staff-payroll', icon: '👩‍🏫', roles: ['admin', 'clerk', 'principal', 'platform_admin'], main: true },
   // 6C-2: expenses, announcements, events, certificates, notifications.
@@ -100,20 +100,10 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const { orgType } = useOrgType();
   const visibleNav = baseNav.filter((n) => !n.collegeOnly || showCollegeNav(orgType));
 
-  // Sidebar simplification (2026-11-29 redesign): only the `main`
-  // options render directly; the rest sit behind a "More" toggle.
-  // The toggle auto-opens when the current route is a "More" route, so
-  // the active item is never hidden — the user can still collapse it.
+  // Sidebar trim (2026-12-02 decision): only the `main` options render.
+  // The other routes still exist and open by direct link, but there is
+  // no "More" toggle anymore.
   const mainNav = visibleNav.filter((n) => n.main);
-  const moreNav = visibleNav.filter((n) => !n.main);
-  const location = useLocation();
-  const onMoreRoute = moreNav.some(
-    (n) => location.pathname === n.to || location.pathname.startsWith(`${n.to}/`),
-  );
-  const [moreOpen, setMoreOpen] = useState(onMoreRoute);
-  useEffect(() => {
-    if (onMoreRoute) setMoreOpen(true);
-  }, [onMoreRoute]);
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     cx(
@@ -140,37 +130,6 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
             {nav(n.labelKey)}
           </NavLink>
         ))}
-        {moreNav.length > 0 && (
-          <>
-            <button
-              type="button"
-              onClick={() => setMoreOpen((v) => !v)}
-              aria-expanded={moreOpen}
-              className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-100"
-            >
-              <span className="w-5 text-center">⋯</span>
-              {nav('more')}
-              <span className="ml-auto text-xs" aria-hidden="true">
-                {moreOpen ? '▴' : '▾'}
-              </span>
-            </button>
-            {moreOpen && (
-              <div className="space-y-1 border-l-2 border-slate-100 pl-2">
-                {moreNav.map((n) => (
-                  <NavLink
-                    key={n.to}
-                    to={n.to}
-                    onClick={onNavigate}
-                    className={navLinkClass}
-                  >
-                    <span className="w-5 text-center">{n.icon}</span>
-                    {nav(n.labelKey)}
-                  </NavLink>
-                ))}
-              </div>
-            )}
-          </>
-        )}
       </nav>
       <div className="border-t border-slate-200 px-4 py-3 text-xs text-slate-500">
         <p className="truncate font-medium text-slate-700">{user?.email}</p>

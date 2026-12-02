@@ -12,7 +12,7 @@ import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Modal, S
 import ConfirmDialog from '../components/ConfirmDialog';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or save staff records. Please check your connection and try again.';
 }
 
 const STATUS_LABEL: Record<string, string> = { paid: 'Paid', partial: 'Partially Paid', unpaid: 'Unpaid' };

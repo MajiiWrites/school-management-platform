@@ -9,7 +9,7 @@ import { Badge, Button, EmptyState, ErrorBanner, Field, inputCls, Modal, Spinner
 import ConfirmDialog from '../components/ConfirmDialog';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or save homework. Please check your connection and try again.';
 }
 
 /** True when the API answered with a clerk 202 (queued for admin approval). */

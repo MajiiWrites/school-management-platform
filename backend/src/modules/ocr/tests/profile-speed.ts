@@ -15,10 +15,8 @@ import {
 } from '/home/hatch/workspace/school-management-platform/backend/src/modules/ocr/ocr-engine.ts';
 import {
   parseTableWords,
-  applyTableVerification,
 } from '/home/hatch/workspace/school-management-platform/backend/src/modules/ocr/table.ts';
 import { parseStudentList } from '/home/hatch/workspace/school-management-platform/backend/src/modules/ocr/parser.ts';
-import { normalizeName } from '/home/hatch/workspace/school-management-platform/backend/src/modules/ocr/phone.ts';
 
 const execFileAsync = promisify(execFile);
 // The user's real 3-column table photo (fixtures/student-table-3col.jpg —
@@ -57,11 +55,7 @@ function scoreTable(words: Awaited<ReturnType<typeof runTesseractTsv>>): string 
     const r = res.rows[i];
     if (r && r.name === EXPECTED[i]![0] && r.parent_phone === EXPECTED[i]![2]) exact++;
   }
-  const meanConf =
-    res.rows.reduce((a, r) => a + r.confidence, 0) / Math.max(1, res.rows.length);
-  return `${res.rows.length} rows, ${exact}/20 name+phone exact, meanConf=${meanConf.toFixed(2)}, minConf=${Math.min(
-    ...res.rows.map((r) => r.confidence),
-  ).toFixed(2)}`;
+  return `${res.rows.length} rows, ${exact}/20 name+phone exact`;
 }
 
 async function timed<T>(label: string, fn: () => Promise<T>): Promise<{ ms: number; value: T }> {
@@ -136,16 +130,14 @@ async function main(): Promise<void> {
   const raw11 = await timed('tesseract psm11 TSV raw', () => tsvDirect(IMAGE, '11'));
   console.log(`  ${scoreTable(raw11.value)}`);
 
-  console.log('-- TABLE PATH as the service runs it today (sequential, preprocess per pass) --');
+  console.log('-- TABLE PATH as the service runs it today (single pass, preprocess once) --');
   const t0 = performance.now();
   const w11 = await timed('runTesseractTsv psm 11 (incl. preprocess)', () => runTesseractTsv(IMAGE, 'eng', '11', 180_000));
   console.log(`  ${scoreTable(w11.value)}`);
-  const table1 = parseTableWords(w11.value);
-  const w3 = await timed('runTesseractTsv psm 3 verify (incl. preprocess)', () => runTesseractTsv(IMAGE, 'eng', '3', 180_000));
-  const verified = new Set(parseTableWords(w3.value).rows.map((r) => normalizeName(r.name)));
-  const rows = applyTableVerification(table1.rows, verified);
-  const mismatches = rows.filter((r) => r.verification === 'mismatch').length;
-  console.log(`  verify: ${verified.size} names, mismatches=${mismatches}`);
+  // Standalone psm 3 timing kept as a benchmark only — the service no
+  // longer runs a second verification pass (2026-12-02).
+  const w3 = await timed('runTesseractTsv psm 3 (benchmark only)', () => runTesseractTsv(IMAGE, 'eng', '3', 180_000));
+  console.log(`  psm 3 benchmark: ${scoreTable(w3.value)}`);
   console.log(`  TABLE PATH TOTAL: ${((performance.now() - t0) / 1000).toFixed(2)}s`);
 
   console.log('-- TABLE PATH parallel (preprocess once, psm11+psm3 concurrent on shared file) --');

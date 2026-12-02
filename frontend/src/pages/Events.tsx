@@ -9,7 +9,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import { useLanguage } from '../lib/i18n';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or save events. Please check your connection and try again.';
 }
 
 interface CalendarDay {
@@ -178,7 +178,7 @@ export default function EventsPage() {
                       {ev ? (
                         <button className="font-medium text-red-600 hover:underline" onClick={() => setDeleting(ev)}>Delete</button>
                       ) : (
-                        <span className="text-xs text-slate-400">Manage in Settings</span>
+                        <span className="text-xs text-slate-500">Manage in Settings</span>
                       )}
                     </td>
                   </tr>

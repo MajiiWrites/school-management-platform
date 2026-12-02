@@ -40,7 +40,7 @@ export default function LiveSearchInput({
 }) {
   return (
     <div className="relative max-w-xs flex-1">
-      <span aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
+      <span aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500">
         🔍
       </span>
       <input
@@ -54,14 +54,14 @@ export default function LiveSearchInput({
         autoComplete="off"
       />
       {searching ? (
-        <span aria-label="Searching…" className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+        <span aria-label="Searching…" className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-500">
           ⏳
         </span>
       ) : value ? (
         <button
           type="button"
           aria-label="Clear search"
-          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full px-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full px-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
           onClick={() => onChange('')}
         >
           ×

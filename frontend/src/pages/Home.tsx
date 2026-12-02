@@ -3,6 +3,7 @@ import { useAuth } from '../auth/AuthContext';
 import { DEVELOPER } from '../config/developer';
 import DeveloperFooter from '../components/DeveloperFooter';
 import { Brand } from '../components/Brand';
+import { usePageMeta } from '../lib/pageMeta';
 
 /**
  * Public homepage at `/` — the front door for logged-out visitors.
@@ -92,6 +93,7 @@ const STEPS: { title: string; body: string }[] = [
 ];
 
 export default function HomePage() {
+  usePageMeta('آسان تعلیم — Attendance, SMS & Fees', 'آسان تعلیم is a simple school management app: take attendance, read student lists from a photo in English and Urdu, manage fees, send absent SMS alerts, record results, plan timetables, run payroll, and print certificates and ID cards — all in one place.');
   const { user } = useAuth();
   // Logged-in visitors belong on the dashboard, not the landing page.
   // No loading gate here on purpose: a logged-out visitor must see the
@@ -134,7 +136,7 @@ export default function HomePage() {
           <div className="mx-auto w-full max-w-3xl px-4 py-12 text-center sm:px-6 sm:py-16">
             <div className="home-fade-up flex flex-col items-center">
               <Brand size="md" className="sm:text-4xl" />
-              <p className="mt-1 text-[11px] font-semibold uppercase tracking-[0.35em] text-slate-400">
+              <p className="mt-1 text-[11px] font-semibold uppercase tracking-[0.35em] text-slate-500">
                 Asaan Taleem
               </p>
             </div>
@@ -234,7 +236,7 @@ export default function HomePage() {
           >
             <h2
               id="developer-heading"
-              className="text-xs font-semibold uppercase tracking-widest text-slate-400"
+              className="text-xs font-semibold uppercase tracking-widest text-slate-500"
             >
               About the Developer
             </h2>

@@ -81,8 +81,7 @@ async function main(): Promise<void> {
     }
     console.log(`run ${run}: ${secs.toFixed(2)}s, rows=${res.rows.length}, name+phone exact=${exact}/20`);
     console.log(`  warnings: ${JSON.stringify(res.warnings)}`);
-    console.log(`  verification: ${JSON.stringify(res.rows.map((r) => r.verification))}`);
-    console.log(`  urdu sample: ${res.rows[0]?.name_ur} / ${res.rows[0]?.parent_name_ur}`);
+    console.log(`  rolls: ${JSON.stringify(res.rows.map((r) => r.roll_no))}`);
   }
 }
 

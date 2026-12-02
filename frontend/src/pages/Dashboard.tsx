@@ -187,7 +187,7 @@ export default function DashboardPage() {
                 <div>
                   <p className="text-sm font-medium text-slate-800">{n.title}</p>
                   <p className="text-xs text-slate-500">{n.body}</p>
-                  <p className="text-xs text-slate-400">{fmtDateTime(n.created_at)}</p>
+                  <p className="text-xs text-slate-500">{fmtDateTime(n.created_at)}</p>
                 </div>
               </li>
             ))}

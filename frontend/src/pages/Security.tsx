@@ -24,7 +24,7 @@ import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner,
 import ConfirmDialog from '../components/ConfirmDialog';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load security settings. Please check your connection and try again.';
 }
 
 function formatBytes(n: number | null | undefined): string {
@@ -790,7 +790,7 @@ function LoginAlertsTab() {
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-slate-800">{n.title}</p>
                   <p className="text-sm text-slate-500">{n.body}</p>
-                  <p className="mt-0.5 text-xs text-slate-400">{fmtDateTime(n.created_at)}</p>
+                  <p className="mt-0.5 text-xs text-slate-500">{fmtDateTime(n.created_at)}</p>
                 </div>
                 {n.is_read ? (
                   <Badge tone="slate">read</Badge>

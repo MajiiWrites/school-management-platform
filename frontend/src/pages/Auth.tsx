@@ -6,6 +6,7 @@ import { api, ApiClientError, isAbortError } from '../lib/api';
 import { Button, Card, ErrorBanner, Field, inputCls } from '../components/ui';
 import DeveloperFooter from '../components/DeveloperFooter';
 import { Brand } from '../components/Brand';
+import { usePageMeta } from '../lib/pageMeta';
 
 function AuthShell({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
   return (
@@ -27,7 +28,7 @@ function AuthShell({ title, sub, children }: { title: string; sub: string; child
 }
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong. Please try again.';
+  return e instanceof ApiClientError ? e.message : 'Could not sign you in. Please check your connection and try again.';
 }
 
 /** Phase 1: shared "resend the verification email" control. Shows the
@@ -81,6 +82,7 @@ function ResendVerification({ email: initialEmail = '', showInput = false }: { e
 }
 
 export function LoginPage() {
+  usePageMeta('Log in — آسان تعلیم', 'Log in to your school account to take attendance, manage fees and send parent alerts.');
   const { login, completeTwofaLogin, sessionExpired, clearSessionExpired } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
@@ -253,6 +255,7 @@ const CATEGORIES = ['Private', 'Public', 'Semi-Government'] as const;
 const ORG_TYPES = ['School', 'College'] as const;
 
 export function SignupPage() {
+  usePageMeta('Sign up — آسان تعلیم', 'Create a free school account and run attendance, fees, results and parent messages in one place.');
   const { signup } = useAuth();
   const navigate = useNavigate();
   const [schoolName, setSchoolName] = useState('');
@@ -394,6 +397,7 @@ export function SignupPage() {
 }
 
 export function VerifyEmailPage() {
+  usePageMeta('Verify your email — آسان تعلیم', 'Confirm your email address to activate your school account.');
   const [params] = useSearchParams();
   const [status, setStatus] = useState<'idle' | 'ok' | 'error'>('idle');
   const [message, setMessage] = useState('');
@@ -460,6 +464,7 @@ export function VerifyEmailPage() {
 }
 
 export function ForgotPasswordPage() {
+  usePageMeta('Forgot password — آسان تعلیم', 'Reset your school account password by email.');
   const [email, setEmail] = useState('');
   const [done, setDone] = useState(false);
   const [error, setError] = useState('');
@@ -506,6 +511,7 @@ export function ForgotPasswordPage() {
 }
 
 export function ResetPasswordPage() {
+  usePageMeta('Reset password — آسان تعلیم', 'Choose a new password for your school account.');
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const [password, setPassword] = useState('');

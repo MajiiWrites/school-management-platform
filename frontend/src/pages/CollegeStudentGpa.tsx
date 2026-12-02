@@ -10,7 +10,7 @@ import { formatGpa, formatPct } from '../lib/college';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner, useToast } from '../components/ui';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load GPA records. Please check your connection and try again.';
 }
 
 export function GpaSummary({ gpa }: { gpa: CollegeGpa }) {

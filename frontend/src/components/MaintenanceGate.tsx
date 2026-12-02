@@ -47,7 +47,7 @@ export function MaintenanceScreen() {
           The platform is temporarily unavailable while we work on it. Please try again in a little while —
           your school&apos;s data is safe.
         </p>
-        <p className="mt-3 text-xs text-slate-400">
+        <p className="mt-3 text-xs text-slate-500">
           If you are a platform admin, sign in to switch maintenance mode off.
         </p>
         <a

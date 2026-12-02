@@ -11,7 +11,7 @@ import { Badge, Button, EmptyState, ErrorBanner, Field, inputCls, Modal, Pager, 
 import ConfirmDialog from '../components/ConfirmDialog';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or save admissions. Please check your connection and try again.';
 }
 
 const STATUS_LABEL: Record<AdmissionStatus, string> = {

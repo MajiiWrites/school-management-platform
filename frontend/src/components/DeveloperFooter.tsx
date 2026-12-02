@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { DEVELOPER } from '../config/developer';
 
 /**
@@ -26,13 +27,21 @@ export default function DeveloperFooter({ variant = 'full' }: { variant?: 'full'
           {' · '}
           {d.tagline}
         </span>
+        <span aria-hidden="true">·</span>
+        <Link className="font-medium text-brand-700 hover:underline" to="/privacy">
+          Privacy
+        </Link>
+        <span aria-hidden="true">·</span>
+        <Link className="font-medium text-brand-700 hover:underline" to="/terms">
+          Terms
+        </Link>
       </footer>
     );
   }
 
   return (
     <section className="mt-8 rounded-xl border border-slate-200 bg-white px-5 py-8 text-center shadow-sm">
-      <h2 className="text-xs font-semibold uppercase tracking-widest text-slate-400">About Us</h2>
+      <h2 className="text-xs font-semibold uppercase tracking-widest text-slate-500">About Us</h2>
       <img
         src={d.photo}
         alt={`Photo of ${d.name}`}
@@ -57,6 +66,15 @@ export default function DeveloperFooter({ variant = 'full' }: { variant?: 'full'
         </a>
       </p>
       <p className="mt-4 text-sm italic text-slate-500">{d.builtByLine}</p>
+      <p className="mt-4 text-sm text-slate-500">
+        <Link className="font-medium text-brand-700 hover:underline" to="/privacy">
+          Privacy Policy
+        </Link>
+        {' · '}
+        <Link className="font-medium text-brand-700 hover:underline" to="/terms">
+          Terms &amp; Conditions
+        </Link>
+      </p>
     </section>
   );
 }

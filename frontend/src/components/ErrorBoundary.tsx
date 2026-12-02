@@ -42,7 +42,7 @@ function CrashScreen({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="mx-auto max-w-lg px-4 py-16 text-center">
       <div className="rounded-xl border border-slate-200 bg-white px-6 py-10 shadow-sm">
-        <p className="text-lg font-semibold text-slate-800">Something went wrong</p>
+        <p className="text-lg font-semibold text-slate-800">This page couldn&apos;t load</p>
         <p className="mt-2 text-sm text-slate-500">
           This page ran into a problem and couldn&apos;t be shown. Your data is safe — try again, or go back to
           where you were.

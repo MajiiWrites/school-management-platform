@@ -5,7 +5,6 @@
 import { parseStudentList, type ParsedRow, type ExistingStudent } from './parser.js';
 import {
   parseTableWords,
-  applyTableVerification,
   tableRowsToText,
   parseTableTextLines,
 } from './table.js';
@@ -29,8 +28,14 @@ import { encryptPhone } from './crypto.js';
  * run, ~1.3s) — table path 8.08s, text path 6.06s locally, ~3-3.5 min
  * live on the Render free tier. The fixes:
  * - ONE preprocess per upload (1000px downscale), shared by all passes.
- * - Early-exit: a clean high-confidence table read skips the second
- *   verification pass entirely.
+ * - SINGLE-PASS OCR (2026-12-02): the second verification pass (a full
+ *   extra Tesseract run with different settings, plus its confidence
+ *   computation) is gone — the review screen is the safety net, and the
+ *   pass agreed with the first read even on the rare single-letter
+ *   misread, so it caught nothing. The table path is now one TSV read
+ *   (plus a full-resolution retry only when no table is found at all);
+ *   the text path is one English read (plus the Urdu read only for
+ *   mixed/Urdu lists, as before).
  * - English-first text path: the Urdu pass runs only when the English
  *   pass leaves rows unparsed (mixed/Urdu lists).
  * - NO parallel Tesseract: measured 102.5s for two concurrent passes vs
@@ -39,7 +44,6 @@ import { encryptPhone } from './crypto.js';
  * - One student-OCR at a time per server process (serial queue below):
  *   two concurrent uploads would thrash the same way.
  */
-export const OCR_TABLE_MIN_CONFIDENCE_EARLY_EXIT = 0.85;
 export const OCR_PREP_MAX_WIDTH = 1000;
 export const OCR_PREP_FULL_WIDTH = 3000;
 
@@ -60,29 +64,6 @@ export function isMissingPhoneValue(raw: string | null | undefined): boolean {
   return MISSING_PHONE_TOKENS.has(raw.trim().toLowerCase());
 }
 
-/**
- * Second verification pass: re-run OCR with a DIFFERENT psm (4 = single
- * column of text of variable sizes) and compare the names it reads with
- * the primary pass. Rows whose Latin name the verification pass also read
- * are 'match'; rows it did not read are 'mismatch' and get their
- * confidence capped at 0.55 so the review screen highlights them.
- * Urdu-only rows cannot be verified by the Latin pass and stay
- * 'unverified'. A failed verification run never fails the upload — every
- * row is then 'unverified' and the upload carries a warning.
- */
-export function applyVerification(primary: ParsedRow[], verificationText: string | null): ParsedRow[] {
-  if (verificationText === null) {
-    return primary.map((r) => ({ ...r, verification: 'unverified' as const }));
-  }
-  const verifiedNames = new Set(parseStudentList(verificationText).map((r) => normalizeName(r.name)));
-  return primary.map((r) => {
-    const hasLatinName = /[A-Za-z]/.test(r.name);
-    if (!hasLatinName) return { ...r, verification: 'unverified' as const };
-    if (verifiedNames.has(normalizeName(r.name))) return { ...r, verification: 'match' as const };
-    return { ...r, verification: 'mismatch' as const, confidence: Math.min(r.confidence, 0.55) };
-  });
-}
-
 export { OcrUnavailableError };
 
 export interface UploadRecord {
@@ -90,14 +71,14 @@ export interface UploadRecord {
   school_id: string;
   class_id: string;
   file_path: string;
-  /** 'reading'/'verifying' are live progress stages (polled by the review
-   * page while an upload runs); 'processing' is the initial state. */
-  status: 'processing' | 'reading' | 'verifying' | 'review' | 'saved' | 'failed';
+  /** 'reading' is the live progress stage (polled by the review page
+   * while an upload runs); 'processing' is the initial state. */
+  status: 'processing' | 'reading' | 'review' | 'saved' | 'failed';
   raw_text: string | null;
   /** Stored JSON of the finished result {rows, warnings, engine} — lets a
-   * re-opened review show the same rows + verification flags + warnings
-   * instead of re-parsing raw_text (which drops them). Null for uploads
-   * finished before this field existed. */
+   * re-opened review show the same rows + warnings instead of re-parsing
+   * raw_text (which drops them). Null for uploads finished before this
+   * field existed. */
   result_json?: string | null;
 }
 
@@ -155,19 +136,14 @@ export class OcrService {
       /**
        * Override the ENGLISH text OCR pass (tests inject a stub;
        * production runs Tesseract `eng` psm 6 on the prepared file).
-       * This used to be the whole dual-pass OCR; since the speed work it
-       * is the FIRST pass only — the Urdu pass runs only when the English
-       * pass leaves rows unparsed (see runUrdOcr).
+       * This is the single text pass — the Urdu pass runs only when the
+       * English pass leaves rows unparsed (see runUrdOcr).
        */
       runOcr?: (filePath: string, preparedPath?: string) => Promise<{ raw_text: string; engine: string; warnings: string[] }>;
       /** Override the URDU text pass (tests inject a stub). */
       runUrdOcr?: (filePath: string, preparedPath?: string) => Promise<{ raw_text: string }>;
-      /** Override the SECOND verification pass (tests inject a stub). */
-      runVerificationOcr?: (filePath: string, preparedPath?: string) => Promise<{ raw_text: string }>;
       /** Override the TABLE pass (TSV word boxes; tests inject a stub). */
       runTableOcr?: (filePath: string, preparedPath?: string) => Promise<OcrWord[]>;
-      /** Override the TABLE verification pass (tests inject a stub). */
-      runTableVerifyOcr?: (filePath: string, preparedPath?: string) => Promise<OcrWord[]>;
       /** Override the pre-OCR image inspection (rotation warnings). */
       inspectImage?: (filePath: string) => Promise<string[]>;
       /** Override the one-per-upload preprocessing (tests inject a stub). */
@@ -199,29 +175,10 @@ export class OcrService {
     return res.raw_text;
   }
 
-  private async verify(filePath: string, preparedPath: string): Promise<string | null> {
-    try {
-      // Different psm (4) from the primary pass (6): a genuinely
-      // independent second read, not the same output twice.
-      const res = this.opts.runVerificationOcr
-        ? await this.opts.runVerificationOcr(filePath, preparedPath)
-        : await runTesseract(filePath, 'eng', 120_000, '4', { preparedPath });
-      return res.raw_text;
-    } catch {
-      return null; // verification is best-effort; never fails the upload
-    }
-  }
-
   private async tableOcr(filePath: string, preparedPath: string): Promise<OcrWord[]> {
     return this.opts.runTableOcr
       ? this.opts.runTableOcr(filePath, preparedPath)
       : runTesseractTsv(filePath, 'eng', '11', 180_000, { preparedPath });
-  }
-
-  private async tableVerifyOcr(filePath: string, preparedPath: string): Promise<OcrWord[]> {
-    return this.opts.runTableVerifyOcr
-      ? this.opts.runTableVerifyOcr(filePath, preparedPath)
-      : runTesseractTsv(filePath, 'eng', '3', 180_000, { preparedPath });
   }
 
   /**
@@ -231,7 +188,7 @@ export class OcrService {
    * process spawns OpenMP threads) — uploads queue instead of slowing
    * each other down. The queue only gates the OCR work, never the HTTP
    * response: the route returns 202 immediately and the review page polls
-   * the upload status (reading → verifying → review).
+   * the upload status (reading → review).
    */
   private static ocrQueue: Promise<void> = Promise.resolve();
 
@@ -310,7 +267,6 @@ export class OcrService {
         // Best-effort: any failure here falls through to the text path.
         let tableUsed = false;
         try {
-          let activePrep = prep;
           const tableWords = await this.tableOcr(filePath, prep.path);
           let table = parseTableWords(tableWords, existing);
           if (!table.detected) {
@@ -321,52 +277,17 @@ export class OcrService {
             const table2 = parseTableWords(words2, existing);
             if (table2.detected) {
               table = table2;
-              activePrep = fp;
             }
           }
           if (table.detected && table.rows.length > 0) {
-            // Early-exit: a clean high-confidence read skips the second
-            // verification pass entirely. The pass costs ~3.8s locally
-            // (far more on the free tier) and catches nothing on a clean
-            // read — both passes even agree on the rare single-letter
-            // misread (e.g. "Faroog" for "Farooq"), so the review screen
-            // is the safety net either way. Rows are marked 'unverified'
-            // (honest: no second pass ran) with a warning saying why.
-            const clean =
-              table.rows.every((r) => r.confidence >= OCR_TABLE_MIN_CONFIDENCE_EARLY_EXIT) &&
-              (!table.columns.includes('phone') || table.rows.every((r) => r.parent_phone));
-            if (clean) {
-              rows = table.rows.map((r) => ({ ...r, verification: 'unverified' as const }));
-              raw_text = tableRowsToText(rows);
-              warnings.push(
-                `Table layout detected — ${rows.length} rows read from ${table.columns.length} columns (${table.columns.join(' / ')}).`,
-                `High-confidence read (all rows ≥${Math.round(OCR_TABLE_MIN_CONFIDENCE_EARLY_EXIT * 100)}%) — second verification pass skipped to save time; check rows against the photo as usual.`,
-              );
-            } else {
-              await this.db.updateUpload(schoolId, uploadId, { status: 'verifying' });
-              let verifiedNames: Set<string> | null = null;
-              try {
-                const verifyWords = await this.tableVerifyOcr(filePath, activePrep.path);
-                verifiedNames = new Set(parseTableWords(verifyWords).rows.map((r) => normalizeName(r.name)));
-              } catch {
-                verifiedNames = null;
-              }
-              rows = applyTableVerification(table.rows, verifiedNames);
-              raw_text = tableRowsToText(rows);
-              warnings.push(
-                `Table layout detected — ${rows.length} rows read from ${table.columns.length} columns (${table.columns.join(' / ')}).`,
-              );
-              if (verifiedNames === null) {
-                warnings.push('Second verification pass did not run — check low-confidence rows carefully.');
-              } else {
-                const mismatches = rows.filter((r) => r.verification === 'mismatch').length;
-                if (mismatches > 0) {
-                  warnings.push(
-                    `${mismatches} name(s) were not confirmed by the second OCR pass — they are highlighted for review.`,
-                  );
-                }
-              }
-            }
+            // Single-pass read: no second verification pass (2026-12-02).
+            // The review screen is the safety net — check rows against
+            // the photo as usual before confirming.
+            rows = table.rows;
+            raw_text = tableRowsToText(rows);
+            warnings.push(
+              `Table layout detected — ${rows.length} rows read from ${table.columns.length} columns (${table.columns.join(' / ')}).`,
+            );
             tableUsed = true;
           }
         } catch {
@@ -423,24 +344,15 @@ export class OcrService {
               // Urdu pass is best-effort; the English parse stands.
             }
           }
-          await this.db.updateUpload(schoolId, uploadId, { status: 'verifying' });
-          const verificationText = await this.verify(filePath, prep.path);
-          rows = applyVerification(parsed, verificationText);
+          // Single-pass read: no second verification pass (2026-12-02).
+          rows = parsed;
           raw_text = rawText;
           warnings.push(...engWarnings);
-          if (verificationText === null) {
-            warnings.push('Second verification pass did not run — check low-confidence rows carefully.');
-          } else {
-            const mismatches = rows.filter((r) => r.verification === 'mismatch').length;
-            if (mismatches > 0) {
-              warnings.push(`${mismatches} name(s) were not confirmed by the second OCR pass — they are highlighted for review.`);
-            }
-          }
         }
 
         // Persist the finished result so a re-opened review (and the
-        // polling review page) shows the same rows + verification flags +
-        // warnings instead of re-parsing raw_text (which drops them).
+        // polling review page) shows the same rows + warnings instead of
+        // re-parsing raw_text (which drops them).
         const resultJson = JSON.stringify({ rows, warnings, engine });
         await this.db.updateUpload(schoolId, uploadId, { status: 'review', raw_text, result_json: resultJson });
         await this.db.createAuditLog({
@@ -505,11 +417,10 @@ export class OcrService {
       err.status = 404; err.code = 'NOT_FOUND';
       throw err;
     }
-    // Finished uploads store the full result (rows + verification flags +
-    // warnings) as JSON — return it as-is so a re-opened review (and the
-    // polling review page) shows exactly what the first review showed.
-    // Uploads finished before this field existed fall back to re-parsing
-    // raw_text below (verification then reads 'unverified').
+    // Finished uploads store the full result (rows + warnings) as JSON —
+    // return it as-is so a re-opened review (and the polling review page)
+    // shows exactly what the first review showed. Uploads finished before
+    // this field existed fall back to re-parsing raw_text below.
     if (upload.result_json) {
       try {
         const stored = JSON.parse(upload.result_json) as {
@@ -544,9 +455,7 @@ export class OcrService {
       class_id: upload.class_id,
       status: upload.status,
       raw_text: upload.raw_text ?? '',
-      // Re-parsed from stored raw text: verification is not persisted (no
-      // schema change), so a re-opened review shows 'unverified'.
-      rows: rows.map((r) => ({ ...r, verification: 'unverified' as const })),
+      rows,
       engine: 'tesseract',
       warnings: [],
       image_url: `/ocr-uploads/${upload.id}/image`,
@@ -624,12 +533,16 @@ export class OcrService {
 
       seenNames.add(nameNorm);
       if (roll !== null) seenRolls.add(roll);
+      // OCR uploads never populate Urdu names (2026-12-02): name_ur and
+      // parent_name_ur are always null here, whatever the client sent.
+      // (The student record's own Urdu-name fields still exist for the
+      // manual add/edit form — this flow simply never fills them.)
       toCreate.push({
         name,
-        name_ur: row.name_ur?.trim() || null,
+        name_ur: null,
         roll_no: roll,
         parent_name: row.parent_name?.trim() || null,
-        parent_name_ur: row.parent_name_ur?.trim() || null,
+        parent_name_ur: null,
         parent_phone_enc: phoneNorm ? this.encrypt(phoneNorm) : null,
         parent_phone_hash: phoneHash,
       });

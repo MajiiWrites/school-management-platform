@@ -9,7 +9,7 @@ import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Modal, S
 import ConfirmDialog from '../components/ConfirmDialog';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load sessions or promotions. Please check your connection and try again.';
 }
 
 function queuedToast(push: (tone: 'success' | 'error', message: string) => void, result: unknown, doneMsg: string): void {
@@ -382,8 +382,8 @@ export default function SessionsPage() {
                       setSelectedIds(next);
                     }}
                   />
-                  <span className={s.status === 'active' ? '' : 'text-slate-400'}>{s.name}</span>
-                  <span className="text-slate-400">Roll {s.roll_no ?? '—'}</span>
+                  <span className={s.status === 'active' ? '' : 'text-slate-500'}>{s.name}</span>
+                  <span className="text-slate-500">Roll {s.roll_no ?? '—'}</span>
                   {s.status !== 'active' && <Badge tone="slate">{s.status.replace('_', ' ')} — never promoted</Badge>}
                 </li>
               ))}
@@ -414,7 +414,7 @@ export default function SessionsPage() {
                   {r.status === 'skipped' ? (
                     <span className="text-amber-600"> · Skipped: {r.skip_reason}</span>
                   ) : (
-                    <span className="text-slate-400"> · {r.outcome}</span>
+                    <span className="text-slate-500"> · {r.outcome}</span>
                   )}
                 </li>
               ))}
@@ -455,10 +455,10 @@ export default function SessionsPage() {
               <li key={p.id} className="flex flex-wrap items-center gap-2 py-2">
                 <span>{p.student_name ?? '—'}</span>
                 <span className="text-slate-500">{p.from_class} → {p.to_class}</span>
-                <span className="text-slate-400">Roll {p.roll_no_from ?? '—'} → {p.roll_no_to ?? '—'}</span>
+                <span className="text-slate-500">Roll {p.roll_no_from ?? '—'} → {p.roll_no_to ?? '—'}</span>
                 <Badge tone={p.status === 'applied' ? 'green' : p.status === 'reversed' ? 'slate' : 'amber'}>{p.status}</Badge>
                 <Badge tone="slate">{p.outcome}</Badge>
-                <span className="text-slate-400">{fmtDate(p.promoted_at)}</span>
+                <span className="text-slate-500">{fmtDate(p.promoted_at)}</span>
                 {p.status === 'applied' && (
                   <Button
                     variant="ghost"

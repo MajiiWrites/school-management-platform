@@ -11,7 +11,7 @@ import Tooltip from '../components/Tooltip'; // P8-TOUR: plain-word tooltips on 
 import ConfirmDialog from '../components/ConfirmDialog';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or save fee records. Please check your connection and try again.';
 }
 
 /** D3: rows with no_structure === true are NOT paid — their class has no
@@ -366,7 +366,7 @@ export default function FeesPage() {
                             say in plain words, in the row itself, what to
                             do about it. */}
                         {f.no_structure && (
-                          <span className="mt-1 block text-right text-xs text-slate-400">
+                          <span className="mt-1 block text-right text-xs text-slate-500">
                             No fee structure yet — add one in Fee structures first.
                           </span>
                         )}

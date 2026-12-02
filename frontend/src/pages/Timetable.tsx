@@ -10,7 +10,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import ImageZoom from '../components/ImageZoom';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or save the timetable. Please check your connection and try again.';
 }
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -324,7 +324,7 @@ export default function TimetablePage() {
             <Card key={day} className="p-4">
               <h3 className="text-sm font-semibold">{day}</h3>
               {byDay[d].length === 0 ? (
-                <p className="mt-2 text-sm text-slate-400">No lessons</p>
+                <p className="mt-2 text-sm text-slate-500">No lessons</p>
               ) : (
                 <ul className="mt-2 divide-y divide-slate-100 text-sm">
                   {byDay[d].map((e) => (
@@ -394,7 +394,7 @@ export default function TimetablePage() {
             }}
           />
         </div>
-        <p className="mt-2 text-xs text-slate-400">
+        <p className="mt-2 text-xs text-slate-500">
           On phones, “Take a Photo” opens the camera directly; on a computer it opens the file picker — both go through the same check.
         </p>
         {photoUploading && <Spinner label="Reading the timetable — this can take a few seconds…" />}
@@ -559,9 +559,9 @@ export default function TimetablePage() {
                                     {photoFlagLabel(f)}
                                   </Badge>
                                 ))}
-                                {c.flags.length === 0 && <span className="text-xs text-slate-400">OK</span>}
+                                {c.flags.length === 0 && <span className="text-xs text-slate-500">OK</span>}
                               </div>
-                              <div className="mt-0.5 text-xs text-slate-400" title={c.source_text}>“{c.source_text}”</div>
+                              <div className="mt-0.5 text-xs text-slate-500" title={c.source_text}>“{c.source_text}”</div>
                             </td>
                             <td className="px-3 py-2">
                               <button className="text-sm font-medium text-red-600 hover:underline" onClick={() => removePhotoCell(i)}>

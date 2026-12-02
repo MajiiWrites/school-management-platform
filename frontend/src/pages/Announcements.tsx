@@ -13,7 +13,7 @@ import { useLanguage } from '../lib/i18n';
 import { fmtDateTz } from '../lib/utils';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or save announcements. Please check your connection and try again.';
 }
 
 interface Announcement {

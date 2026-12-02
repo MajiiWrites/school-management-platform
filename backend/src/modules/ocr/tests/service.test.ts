@@ -62,7 +62,8 @@ test('uploadAndParse runs OCR, parses rows and stores raw_text', async () => {
   assert.equal(res.rows.length, 3);
   assert.equal(res.rows[0].name, 'Ahmed Raza');
   assert.equal(res.rows[0].parent_phone, '+923012345678');
-  assert.equal(res.rows[2].name_ur, 'احمد رضا');
+  assert.equal(res.rows[2].name, 'احمد رضا');
+  assert.equal('name_ur' in res.rows[2], false);
   assert.equal(uploads.get(res.upload_id)?.status, 'review');
   assert.equal(uploads.get(res.upload_id)?.raw_text, SAMPLE_TEXT);
 });
@@ -116,8 +117,8 @@ test('confirmRows rejects empty rows and unknown class/upload', async () => {
   );
 });
 
-// --- FINAL REBUILD Point 2: "-" phone handling + verification pass -----
-import { isMissingPhoneValue, applyVerification } from '../service.js';
+// --- FINAL REBUILD Point 2: "-" phone handling -----
+import { isMissingPhoneValue } from '../service.js';
 
 test('isMissingPhoneValue: "-" and friends mean NO number, never a phone', () => {
   for (const v of ['-', '—', '--', '', '  ', 'n/a', 'N/A', 'nil', 'none', 'no number', null, undefined]) {
@@ -182,57 +183,33 @@ test('confirmRows passes parent_name (s/o tail) through to the student', async (
   assert.equal((created[0] as { parent_name: string }).parent_name, 'Ahmed');
 });
 
-test('uploadAndParse applies the verification pass and caps mismatched rows', async () => {
+test('uploadAndParse is single-pass: no verification fields, no second-pass warnings', async () => {
   const { db } = makeFakeDb();
   const svc = new OcrService(db, {
     runOcr: async () => ({ raw_text: '1. Ahmed Raza 0301-2345678\n2. Fatima Khan\n3. Bilal Ahmed', engine: 'tesseract', warnings: [] }),
-    // Second pass (different psm) reads Ahmed + Bilal but NOT Fatima.
-    runVerificationOcr: async () => ({ raw_text: '1. Ahmed Raza 0301-2345678\n3. Bilal Ahmed' }),
     inspectImage: async () => [],
   });
   const res = await svc.uploadAndParse('school-1', 'class-1', 'admin-1', '/tmp/x.png');
-  assert.equal(res.rows[0].verification, 'match');
-  assert.equal(res.rows[1].verification, 'mismatch');
-  assert.ok(res.rows[1].confidence <= 0.55, 'mismatched row confidence capped');
-  assert.equal(res.rows[2].verification, 'match');
-  assert.ok(res.warnings.some((w) => /not confirmed by the second OCR pass/.test(w)));
+  assert.equal(res.rows.length, 3);
+  assert.ok(res.rows.every((r) => !('verification' in r)));
+  assert.ok(res.rows.every((r) => !('confidence' in r)));
+  assert.ok(!res.warnings.some((w) => /second/i.test(w)));
   assert.equal(res.image_url, `/ocr-uploads/${res.upload_id}/image`);
-});
-
-test('uploadAndParse marks rows unverified (not failed) when the second pass fails', async () => {
-  const { db } = makeFakeDb();
-  const svc = new OcrService(db, {
-    runOcr: async () => ({ raw_text: '1. Ahmed Raza', engine: 'tesseract', warnings: [] }),
-    runVerificationOcr: async () => {
-      throw new Error('tesseract timed out');
-    },
-    inspectImage: async () => [],
-  });
-  const res = await svc.uploadAndParse('school-1', 'class-1', 'admin-1', '/tmp/x.png');
-  assert.equal(res.rows[0].verification, 'unverified');
-  assert.ok(res.warnings.some((w) => /verification pass did not run/.test(w)));
+  // Serial-order rolls on the text path too.
+  assert.deepEqual(
+    res.rows.map((r) => r.roll_no),
+    [1, 2, 3],
+  );
 });
 
 test('uploadAndParse surfaces rotation warnings from image inspection', async () => {
   const { db } = makeFakeDb();
   const svc = new OcrService(db, {
     runOcr: async () => ({ raw_text: '1. Ahmed Raza', engine: 'tesseract', warnings: [] }),
-    runVerificationOcr: async () => ({ raw_text: '1. Ahmed Raza' }),
     inspectImage: async () => ['This photo is stored rotated 90° (EXIF orientation 6) — test warning.'],
   });
   const res = await svc.uploadAndParse('school-1', 'class-1', 'admin-1', '/tmp/x.png');
   assert.ok(res.warnings.some((w) => /rotated 90/.test(w)));
-});
-
-test('applyVerification leaves Urdu-only rows unverified (Latin pass cannot read them)', () => {
-  const rows = applyVerification(
-    [
-      { name: 'احمد رضا', name_ur: 'احمد رضا', roll_no: 1, parent_phone: null, parent_phone_masked: null, parent_name: null, confidence: 0.9 },
-    ],
-    '1. Ahmed Raza',
-  );
-  assert.equal(rows[0].verification, 'unverified');
-  assert.equal(rows[0].confidence, 0.9); // not capped
 });
 
 // ---- Table path (3-column student table photo) ----
@@ -250,11 +227,9 @@ const TABLE_WORDS: OcrWord[] = [
   tw('Parents', 300, 10), tw('Name', 380, 10),
   tw('Parents', 600, 10), tw('Number', 680, 10),
   tw('Ahmed', 10, 50), tw('Khan', 80, 50),
-  // Row 1's phone word reads at conf 50 on purpose: the early-exit rule
-  // skips the verification pass when EVERY row is ≥85% confident, so at
-  // least one row here must stay low-confidence or the tests below that
-  // exercise the verification pass would silently stop running it (the
-  // dedicated early-exit test uses its own all-96 fixture instead).
+  // Row 1's phone word reads at conf 50 on purpose: word confidence is
+  // only a TSV grouping input — it is never surfaced to the user, and no
+  // second pass re-reads the table (single-pass OCR, 2026-12-02).
   tw('Imran', 300, 50), tw('Khan', 370, 50), tw('0300-1234501', 600, 50, 150, 24, 50),
   tw('Ayesha', 10, 90), tw('Malik', 80, 90),
   tw('Tariq', 300, 90), tw('Malik', 370, 90), tw('0301-2345602', 600, 90, 150),
@@ -264,7 +239,6 @@ test('uploadAndParse uses the table path for a 3-column table photo', async () =
   const { db, uploads } = makeFakeDb();
   const svc = new OcrService(db, {
     runTableOcr: async () => TABLE_WORDS,
-    runTableVerifyOcr: async () => TABLE_WORDS,
     runOcr: async () => {
       throw new Error('text path must not run when the table path succeeds');
     },
@@ -277,7 +251,12 @@ test('uploadAndParse uses the table path for a 3-column table photo', async () =
   assert.equal(res.rows[1].name, 'Ayesha Malik');
   assert.equal(res.rows[1].parent_name, 'Tariq Malik');
   assert.equal(res.rows[1].parent_phone, '+923012345602');
-  assert.equal(res.rows[0].verification, 'match');
+  // Serial-order rolls, and no verification/confidence fields at all.
+  assert.deepEqual(
+    res.rows.map((r) => r.roll_no),
+    [1, 2],
+  );
+  assert.ok(res.rows.every((r) => !('verification' in r) && !('confidence' in r)));
   assert.ok(res.warnings.some((w) => /Table layout detected/.test(w)));
   // Stored raw_text is the pipe format so a re-opened review re-parses
   // the same rows (parent name NOT merged into the student name).
@@ -292,7 +271,6 @@ test('getUploadForReview re-parses stored pipe-format rows (parent kept separate
   const { db } = makeFakeDb();
   const svc = new OcrService(db, {
     runTableOcr: async () => TABLE_WORDS,
-    runTableVerifyOcr: async () => TABLE_WORDS,
   });
   const res = await svc.uploadAndParse('school-1', 'class-1', 'admin-1', '/tmp/x.png');
   const reopened = await svc.getUploadForReview('school-1', res.upload_id);
@@ -301,6 +279,10 @@ test('getUploadForReview re-parses stored pipe-format rows (parent kept separate
   assert.equal(reopened.rows[0].parent_name, 'Imran Khan');
   assert.equal(reopened.rows[0].parent_phone, '+923001234501');
   assert.equal(reopened.rows[1].name, 'Ayesha Malik');
+  assert.deepEqual(
+    reopened.rows.map((r) => r.roll_no),
+    [1, 2],
+  );
 });
 
 test('uploadAndParse falls back to the text path when the table pass throws', async () => {
@@ -310,7 +292,6 @@ test('uploadAndParse falls back to the text path when the table pass throws', as
       throw new Error('tesseract tsv failed');
     },
     runOcr: async () => ({ raw_text: SAMPLE_TEXT, engine: 'tesseract', warnings: [] }),
-    runVerificationOcr: async () => ({ raw_text: SAMPLE_TEXT }),
   });
   const res = await svc.uploadAndParse('school-1', 'class-1', 'admin-1', '/tmp/x.png');
   assert.equal(res.rows.length, 3);
@@ -326,45 +307,31 @@ test('uploadAndParse falls back to the text path when TSV words are not a table'
       tw('Fatima', 10, 90), tw('Khan', 80, 90),
     ],
     runOcr: async () => ({ raw_text: SAMPLE_TEXT, engine: 'tesseract', warnings: [] }),
-    runVerificationOcr: async () => ({ raw_text: SAMPLE_TEXT }),
   });
   const res = await svc.uploadAndParse('school-1', 'class-1', 'admin-1', '/tmp/x.png');
   assert.equal(res.rows.length, 3);
   assert.equal(res.rows[0].name, 'Ahmed Raza');
+  assert.ok(!res.warnings.some((w) => /Table layout detected/.test(w)));
 });
 
-test('uploadAndParse marks table rows unverified when the table verification pass fails', async () => {
-  const { db } = makeFakeDb();
-  const svc = new OcrService(db, {
-    runTableOcr: async () => TABLE_WORDS,
-    runTableVerifyOcr: async () => {
-      throw new Error('second pass failed');
-    },
-  });
-  const res = await svc.uploadAndParse('school-1', 'class-1', 'admin-1', '/tmp/x.png');
-  assert.equal(res.rows.length, 2);
-  assert.ok(res.rows.every((r) => r.verification === 'unverified'));
-  assert.ok(res.warnings.some((w) => /Second verification pass did not run/.test(w)));
-});
+// ---- SPEED: single-pass OCR + English-first text path ----
 
-// ---- SPEED: early-exit + English-first text path ----
-
-test('uploadAndParse SKIPS the table verification pass on a clean high-confidence read', async () => {
+test('uploadAndParse reads a table in a single pass (exactly one table OCR run)', async () => {
   const { db } = makeFakeDb();
+  let tableCalls = 0;
   const svc = new OcrService(db, {
-    // All words at conf 96 → every row ≥85% with phones → early-exit.
-    runTableOcr: async () => TABLE_WORDS.map((w) => ({ ...w, conf: 96 })),
-    runTableVerifyOcr: async () => {
-      throw new Error('verification pass must not run on a clean high-confidence read');
+    runTableOcr: async () => {
+      tableCalls += 1;
+      return TABLE_WORDS;
     },
     runOcr: async () => {
       throw new Error('text path must not run when the table path succeeds');
     },
   });
   const res = await svc.uploadAndParse('school-1', 'class-1', 'admin-1', '/tmp/x.png');
+  assert.equal(tableCalls, 1, 'no second verification pass over the table');
   assert.equal(res.rows.length, 2);
-  assert.ok(res.rows.every((r) => r.verification === 'unverified'));
-  assert.ok(res.warnings.some((w) => /High-confidence read/.test(w)));
+  assert.ok(res.rows.every((r) => !('verification' in r)));
   assert.ok(res.warnings.some((w) => /Table layout detected/.test(w)));
 });
 
@@ -381,7 +348,6 @@ test('uploadAndParse SKIPS the Urdu pass for an English-only list', async () => 
       urdCalled = true;
       return { raw_text: '' };
     },
-    runVerificationOcr: async () => ({ raw_text: '1. Ahmed Raza 0301-2345678\n2. Fatima Khan\n3. Bilal Ahmed' }),
   });
   const res = await svc.uploadAndParse('school-1', 'class-1', 'admin-1', '/tmp/x.png');
   assert.equal(res.rows.length, 3);
@@ -402,34 +368,37 @@ test('uploadAndParse RUNS the Urdu pass when the English pass leaves rows unpars
       urdCalled = true;
       return { raw_text: '1. Ahmed Raza 0301-2345678\n2. احمد رضا 0301-1122334\n3. فاطمہ خان' };
     },
-    runVerificationOcr: async () => ({ raw_text: '1. Ahmed Raza 0301-2345678' }),
   });
   const res = await svc.uploadAndParse('school-1', 'class-1', 'admin-1', '/tmp/x.png');
   assert.equal(urdCalled, true);
   assert.equal(res.rows.length, 3);
-  assert.equal(res.rows[1].name_ur, 'احمد رضا');
+  // Urdu-script rows are read as written and kept as the name itself —
+  // no separate Urdu-name field is generated.
+  assert.equal(res.rows[1].name, 'احمد رضا');
+  assert.equal('name_ur' in res.rows[1], false);
   assert.equal(res.rows[2].name, 'فاطمہ خان');
 });
 
-test('uploadAndParse transliterates Latin names to Urdu (table path)', async () => {
+test('uploadAndParse does NOT generate Urdu names from Latin names (table path)', async () => {
   const { db } = makeFakeDb();
   const svc = new OcrService(db, {
     runTableOcr: async () => TABLE_WORDS,
-    runTableVerifyOcr: async () => TABLE_WORDS,
   });
   const res = await svc.uploadAndParse('school-1', 'class-1', 'admin-1', '/tmp/x.png');
-  assert.equal(res.rows[0].name_ur, 'احمد خان');
-  assert.equal(res.rows[0].parent_name_ur, 'عمران خان');
-  assert.equal(res.rows[1].name_ur, 'عائشہ ملک');
-  assert.equal(res.rows[1].parent_name_ur, 'طارق ملک');
+  assert.equal(res.rows[0].name, 'Ahmed Khan');
+  assert.equal('name_ur' in res.rows[0], false);
+  assert.equal('parent_name_ur' in res.rows[0], false);
+  assert.equal(res.rows[1].name, 'Ayesha Malik');
+  assert.equal('name_ur' in res.rows[1], false);
 });
 
-test('confirmRows passes parent_name_ur through to the student', async () => {
+test('confirmRows forces Urdu names to null even when the client sends them', async () => {
   const { db, created } = makeFakeDb();
   const svc = new OcrService(db, {});
   const up = await db.createUpload({ school_id: 'school-1', class_id: 'class-1', file_path: '/tmp/x.png' });
   await svc.confirmRows('school-1', 'class-1', up.id, 'admin-1', [
-    { name: 'Ali', roll_no: 1, parent_name: 'Ahmed', parent_name_ur: 'احمد', parent_phone: '-' },
+    { name: 'Ali', name_ur: 'علی', roll_no: 1, parent_name: 'Ahmed', parent_name_ur: 'احمد', parent_phone: '-' },
   ]);
-  assert.equal((created[0] as { parent_name_ur: string }).parent_name_ur, 'احمد');
+  assert.equal((created[0] as { name_ur: string | null }).name_ur, null);
+  assert.equal((created[0] as { parent_name_ur: string | null }).parent_name_ur, null);
 });

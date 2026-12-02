@@ -5,7 +5,7 @@ import { fmtPKR, todayISO } from '../lib/utils';
 import { Button, Card, EmptyState, ErrorBanner, Pager, Spinner, Tabs, inputCls, useToast } from '../components/ui';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Something went wrong.';
+  return e instanceof ApiClientError ? e.message : 'Could not load or download this report. Please check your connection and try again.';
 }
 
 interface AttendanceRow {

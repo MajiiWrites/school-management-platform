@@ -1,5 +1,5 @@
 export { createOcrRouter, default } from './routes.js';
-export { OcrService, OcrUnavailableError, isMissingPhoneValue, applyVerification, MISSING_PHONE_TOKENS } from './service.js';
+export { OcrService, OcrUnavailableError, isMissingPhoneValue, MISSING_PHONE_TOKENS } from './service.js';
 export { parseStudentList, parseLine, extractPhone, extractRollNo, extractUrduName, splitParentTail } from './parser.js';
 export type { ParsedRow, ExistingStudent } from './parser.js';
 export { normalizePkPhone, hashPhone, maskPhone, normalizeName } from './phone.js';

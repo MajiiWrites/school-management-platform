@@ -8,7 +8,6 @@
 //   "3. احمد رضا 0322-7654321"
 //   "Roll No 4, Bilal Ahmed, 0333 1112223"
 import { normalizePkPhone, normalizeName } from './phone.js';
-import { transliterateName } from './transliterate.js';
 
 export interface ExistingStudent {
   id?: string;
@@ -19,21 +18,12 @@ export interface ExistingStudent {
 
 export interface ParsedRow {
   name: string;
-  name_ur: string | null;
   roll_no: number | null;
   parent_phone: string | null; // E.164 normalized, or null
   parent_phone_masked: string | null;
   /** Father/guardian name when the list writes it as "Ali s/o Ahmed" — the
    * tail is the PARENT's name, never part of the student's name. */
   parent_name: string | null;
-  /** Urdu-script parent name: transliterated from parent_name (same
-   * dictionary + fallback as name_ur), editable on the review screen. */
-  parent_name_ur: string | null;
-  confidence: number; // 0..1
-  /** Second verification pass (different psm): 'match' = the name was also
-   * read by the verification pass; 'mismatch' = it was not (check it);
-   * 'unverified' = no second read was possible for this row. */
-  verification?: 'match' | 'mismatch' | 'unverified';
   duplicate?: boolean;
   duplicate_reason?: string | null;
 }
@@ -109,6 +99,26 @@ function cleanLatinName(text: string): string {
 }
 
 /**
+ * Serial-order roll numbers (2026-12-02): every uploaded row gets the roll
+ * number of its serial position in the list (Sr# order). When the class
+ * already has students, numbering continues after the class's highest
+ * existing roll — a list roll never duplicates or overwrites an existing
+ * one. Serials printed in the photo only fix the ORDER; the assigned roll
+ * always comes from this rule, so a misread or repeated serial can never
+ * create a duplicate roll number.
+ */
+export function assignSerialRolls<T extends { roll_no: number | null }>(
+  rows: T[],
+  existing: ExistingStudent[],
+): T[] {
+  const maxExisting = existing.reduce((m, s) => Math.max(m, s.roll_no ?? 0), 0);
+  rows.forEach((r, i) => {
+    r.roll_no = maxExisting + i + 1;
+  });
+  return rows;
+}
+
+/**
  * Parse one OCR line into a ParsedRow, or null if the line is not a student row.
  * `lineNo` is only used for stable ordering/debugging.
  */
@@ -116,9 +126,9 @@ export function parseLine(line: string): Omit<ParsedRow, 'duplicate' | 'duplicat
   const raw = line.trim();
   if (isHeaderOrNoise(raw)) return null;
 
-  const roll_no = extractRollNo(raw);
+  let roll_no = extractRollNo(raw);
   const parent_phone = extractPhone(raw);
-  const name_ur = extractUrduName(raw);
+  const urduText = extractUrduName(raw);
 
   // Remove phone, roll prefix/label, Urdu run and separators; what is left is the Latin name.
   let rest = raw;
@@ -127,44 +137,38 @@ export function parseLine(line: string): Omit<ParsedRow, 'duplicate' | 'duplicat
     rest = rest.replace(PHONE_RE, ' ');
   }
   rest = rest.replace(ROLL_PREFIX_RE, ' ').replace(ROLL_LABEL_RE, ' ');
+  if (roll_no === null) {
+    // A bare serial with no punctuation ("1 Ahmed Raza", "Sr 1 Ahmed
+    // Raza") is the same serial marker as "1." — strip it from the name
+    // and keep it as the roll number. Only when a name follows (lookahead
+    // for a letter), so a bare number on its own is never a student row.
+    const serial = rest.match(
+      /^\s*(?:(?:sr\.?|s\.?\s?no\.?)\s*\.?\s*)?(\d{1,3})\s*[.)\-–:]?\s+(?=[A-Za-z\u0600-\u06FF])/i,
+    );
+    if (serial) {
+      roll_no = parseInt(serial[1]!, 10);
+      rest = rest.slice(serial[0].length);
+    }
+  }
   rest = rest.replace(URDU_RUN, ' ');
   rest = rest.replace(/[,;|]/g, ' ');
   const nameLatin = cleanLatinName(rest);
   const { name: nameNoTail, parent_name } = splitParentTail(nameLatin);
 
   let name = nameNoTail;
-  if (!name && name_ur) {
-    // Urdu-only row: keep the Urdu name as the display name too.
-    name = name_ur;
+  if (!name && urduText) {
+    // Urdu-only row: keep the Urdu name as the display name too, exactly
+    // as read — never transliterated, and no Urdu name is generated.
+    name = urduText;
   }
   if (!name) return null;
 
-  // Urdu-script names: prefer the Urdu name the OCR pass actually read;
-  // otherwise transliterate the Latin name (dictionary + letter fallback).
-  // Transliteration is a best guess — the review screen lets the admin fix
-  // it before anything is saved.
-  const urduName = name_ur ?? transliterateName(name);
-  const parentNameUr = parent_name ? transliterateName(parent_name) : null;
-
-  // Confidence heuristic: start at 0.5; roll +0.2, phone +0.15, multi-word name +0.1,
-  // Urdu name present +0.05; single short token -0.15. Clamped to [0.3, 0.98].
-  let conf = 0.5;
-  if (roll_no !== null) conf += 0.2;
-  if (parent_phone) conf += 0.15;
-  if (name.split(/\s+/).length >= 2) conf += 0.1;
-  if (name_ur) conf += 0.05;
-  if (name.length < 3) conf -= 0.15;
-  conf = Math.min(0.98, Math.max(0.3, conf));
-
   return {
     name,
-    name_ur: urduName,
     roll_no,
     parent_phone: parent_phone ?? null,
     parent_phone_masked: parent_phone ? maskOf(parent_phone) : null,
     parent_name: parent_name ?? null,
-    parent_name_ur: parentNameUr,
-    confidence: Math.round(conf * 100) / 100,
   };
 }
 
@@ -181,7 +185,17 @@ function maskOf(normalized: string): string {
  * parent phone alone is NOT a duplicate — siblings share a number.
  */
 export function parseStudentList(rawText: string, existing: ExistingStudent[] = []): ParsedRow[] {
-  const rows: ParsedRow[] = [];
+  const parsed: ParsedRow[] = [];
+  for (const line of rawText.split(/\r?\n/)) {
+    const row = parseLine(line);
+    if (row) parsed.push({ ...row, duplicate: false, duplicate_reason: null });
+  }
+
+  // Rolls come from serial position (continuing after the class's
+  // existing max roll) — assigned BEFORE duplicate flagging, so a
+  // misread serial in the photo can never flag a roll collision.
+  assignSerialRolls(parsed, existing);
+
   const seenNames = new Set<string>();
   const seenRolls = new Set<number>();
 
@@ -190,11 +204,8 @@ export function parseStudentList(rawText: string, existing: ExistingStudent[] = 
     existing.map((s) => s.roll_no).filter((r): r is number => r !== null && r !== undefined),
   );
 
-  for (const line of rawText.split(/\r?\n/)) {
-    const parsed = parseLine(line);
-    if (!parsed) continue;
-
-    const nameNorm = normalizeName(parsed.name);
+  for (const row of parsed) {
+    const nameNorm = normalizeName(row.name);
     // R2-D (b): a shared parent phone is NOT a duplicate on its own —
     // siblings legitimately share a parent number (the CSV import already
     // treats phone-alone this way, and the canonical rule in SCHEMA.md /
@@ -202,23 +213,19 @@ export function parseStudentList(rawText: string, existing: ExistingStudent[] = 
     // phone alone). Flagging phone-alone marked every sibling after the
     // first "Duplicate?". Phone is still used for hashing/identity, just
     // not as a standalone duplicate signal.
-    let duplicate = false;
-    let duplicate_reason: string | null = null;
     if (existingNames.has(nameNorm) || seenNames.has(nameNorm)) {
-      duplicate = true;
-      duplicate_reason = 'duplicate_name';
+      row.duplicate = true;
+      row.duplicate_reason = 'duplicate_name';
     } else if (
-      parsed.roll_no !== null &&
-      (existingRolls.has(parsed.roll_no) || seenRolls.has(parsed.roll_no))
+      row.roll_no !== null &&
+      (existingRolls.has(row.roll_no) || seenRolls.has(row.roll_no))
     ) {
-      duplicate = true;
-      duplicate_reason = 'duplicate_roll_no';
+      row.duplicate = true;
+      row.duplicate_reason = 'duplicate_roll_no';
     }
 
     seenNames.add(nameNorm);
-    if (parsed.roll_no !== null) seenRolls.add(parsed.roll_no);
-
-    rows.push({ ...parsed, duplicate, duplicate_reason });
+    if (row.roll_no !== null) seenRolls.add(row.roll_no);
   }
-  return rows;
+  return parsed;
 }

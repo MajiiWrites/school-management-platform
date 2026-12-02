@@ -10,8 +10,10 @@ import type { AdmissionsFormData } from '../lib/types';
 import { Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner } from '../components/ui';
 import DeveloperFooter from '../components/DeveloperFooter';
 import { Brand } from '../components/Brand';
+import { usePageMeta } from '../lib/pageMeta';
 
 export default function AdmissionsFormPage() {
+  usePageMeta('Admission form — آسان تعلیم', 'Apply for admission online — fill in the form and the school will contact you.');
   const { slug } = useParams<{ slug: string }>();
   const [form, setForm] = useState<AdmissionsFormData | null>(null);
   const [loading, setLoading] = useState(true);
