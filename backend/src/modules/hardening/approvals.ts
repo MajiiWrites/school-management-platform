@@ -188,8 +188,11 @@ export async function applyApproval(db: Db, schoolId: string, req: any, adminId:
       const classId = payload.class_id as string;
       if (!classId) throw ApiError.validation('payload.class_id is required for student bulk import');
       const rows = (payload.rows ?? []) as any[];
-      const result = await studentsSvc.importStudents(db, schoolId, classId, rows, adminId);
-      return { imported: result.imported, duplicates_flagged: result.duplicates_flagged, invalid_rows: result.invalid_rows.length };
+      // The admin's approval of this bulk request IS the decision to
+      // honour the override the uploader asked for (genuine second
+      // enrolment); without it, exact duplicates stay flagged/skipped.
+      const result = await studentsSvc.importStudents(db, schoolId, classId, rows, adminId, { allowExactDuplicate: payload.allow_exact_duplicate === true });
+      return { imported: result.imported, duplicates_flagged: result.duplicates_flagged, duplicates_overridden: result.duplicates_overridden, invalid_rows: result.invalid_rows.length };
     }
   }
 

@@ -165,9 +165,25 @@ export function orientationToDegrees(orientation: number | null): number {
 }
 
 /**
- * Detect the page orientation with Tesseract's OSD (`--psm 0 -l osd`).
- * Best-effort: returns null when OSD data is unavailable. Never throws.
+ * OSD deskew gate (2026-12-03, measured): Tesseract OSD answers on
+ * HANDWRITING at confidence 1.51-1.94 with inconsistent/wrong answers
+ * (a 180-degree flip at 1.51 on Majid's real handwritten list photo),
+ * while printed fixtures answer 6.34-13.52 correctly. Applying a
+ * rotation below confidence 5 therefore flips readable photos upside
+ * down. Only high-confidence OSD answers rotate the image; anything
+ * weaker is ignored (the pixels stay as the camera/EXIF left them).
+ * This gate is shared by every preprocessImage caller (student lists,
+ * result sheets, timetables, staff lists) — it is a deliberate,
+ * separately-decided fix, not part of the vision work.
  */
+export const OSD_MIN_CONFIDENCE = 5;
+
+/** Pure helper: rotation correction (degrees clockwise) for an OSD
+ * answer, or 0 when the answer is absent, zero, or too weak to trust. */
+export function osdCorrectionDegrees(osd: { degrees: number; confidence: number } | null): number {
+  if (!osd || osd.degrees === 0 || osd.confidence < OSD_MIN_CONFIDENCE) return 0;
+  return (360 - osd.degrees) % 360;
+}
 export async function detectOrientation(filePath: string): Promise<{ degrees: number; confidence: number } | null> {
   try {
     const { stdout } = await execFileAsync('tesseract', [filePath, 'stdout', '--psm', '0', '-l', 'osd'], {
@@ -250,12 +266,10 @@ export async function preprocessImage(
     await writeFile(tmp1, buf);
     tmpFiles.push(tmp1);
     const osd = await detectOrientation(tmp1);
-    if (osd && osd.degrees !== 0 && osd.confidence >= 1) {
-      const correction = (360 - osd.degrees) % 360;
-      if (correction !== 0) {
-        buf = await sharp(buf).rotate(correction).toBuffer();
-        applied.push(`osd-deskew:${osd.degrees}`);
-      }
+    const correction = osdCorrectionDegrees(osd);
+    if (correction !== 0) {
+      buf = await sharp(buf).rotate(correction).toBuffer();
+      applied.push(`osd-deskew:${osd!.degrees}`);
     }
     // 3. Grayscale + contrast stretch, as PNG for Tesseract.
     const out = join(tmpdir(), `smp-ocr-${randomUUID()}.png`);

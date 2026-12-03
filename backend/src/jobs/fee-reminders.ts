@@ -28,6 +28,8 @@ import { rolloverMonth } from '../modules/fees/service';
 import { localParts, monthStartDate } from './date-utils';
 import { audit, loadTemplate, notifyOnce, queueRowExistsToday, schoolDayInfo, settingsOf, staggeredTime, type SchoolRow } from './common';
 import { renderTemplate } from './templates';
+import { decryptPhone, normalizePhone } from '../lib/crypto';
+import type { TemplateLanguage } from '../modules/messaging/templates';
 
 export interface FeeReminderResult {
   job: 'monthly_fee_reminder' | 'fee_followup';
@@ -68,7 +70,19 @@ async function buildReminderRows(
   missingVars: string[];
 }> {
   const settings = settingsOf(school);
-  const template = await loadTemplate(db, school.id, 'fee_reminder', 'en');
+  // D-10 (2026-12-03): the old code hardcoded 'en' and 5 variables and
+  // never validated the parent number — a bad number became a queued
+  // row, and {father_name}/{section} rendered literally into sent text
+  // for schools whose template uses them. Language now follows the
+  // school's message_language (the same resolution as the manual
+  // fee-reminder draft path), all 8 variables are supplied, and the
+  // stored number must decrypt + normalise or the student is skipped
+  // (counted as no-phone, never queued).
+  const lang: TemplateLanguage =
+    (school.settings as unknown as { message_language?: string } | null)?.message_language === 'ur'
+      ? 'ur'
+      : 'en';
+  const template = await loadTemplate(db, school.id, 'fee_reminder', lang);
   if (!template) {
     throw new Error(`No active fee_reminder template for school ${school.slug}`);
   }
@@ -117,10 +131,23 @@ async function buildReminderRows(
       counts.skipped_no_phone += 1;
       continue;
     }
+    let validNumber: string | null = null;
+    try {
+      validNumber = normalizePhone(decryptPhone(student.parentPhoneEnc));
+    } catch {
+      validNumber = null;
+    }
+    if (!validNumber) {
+      counts.skipped_no_phone += 1;
+      continue;
+    }
     const klass = classById.get(student.classId);
     const rendered = renderTemplate(template.body, {
       student_name: student.name,
+      father_name: student.fatherName ?? '',
       class: klass ? `${klass.name}-${klass.section}` : '',
+      section: student.section ?? klass?.section ?? '',
+      date: month,
       month,
       amount: balance,
       school_name: school.name,

@@ -113,6 +113,39 @@ describe('runMonthlyFeeReminders', () => {
     expect(nov4.ran).toBe(false);
     expect(nov4.reason).toBe('not-first-days-of-month');
   });
+
+  it('validates numbers, honours message_language, and renders all template variables (D-10, 2026-12-03)', async () => {
+    const { db, school } = freshDb();
+    const fake = db as unknown as FakeDb;
+    // Urdu school with an Urdu template using {father_name}/{section}.
+    fake.messageTemplate.create({
+      data: {
+        schoolId: school.id,
+        type: 'fee_reminder',
+        language: 'ur',
+        body: 'والد {father_name}، آپ کے بچے {student_name} (کلاس {class}، سیکشن {section}) کی فیس {month} کے لیے {amount} روپے واجب الوصول ہے۔ – {school_name}',
+        isActive: true,
+      },
+    });
+    (fake.student as any).update({ where: { id: 'stu-1' }, data: { fatherName: 'Abdul Raza' } });
+    // stu-2's stored number is undecryptable garbage: it must be
+    // skipped (counted, never queued), not drafted with bad ciphertext.
+    (fake.student as any).update({ where: { id: 'stu-2' }, data: { parentPhoneEnc: 'garbage-not-ciphertext' } });
+    const urSchool = { ...school, settings: { ...school.settings, message_language: 'ur' } };
+    const res = await runMonthlyFeeReminders(db, urSchool, new Date('2026-11-02T03:00:00Z'));
+    expect(res.ran).toBe(true);
+    expect(res.created).toBe(2); // stu-1 + stu-5
+    expect(res.skipped_no_phone).toBe(2); // stu-2 (garbage) + stu-3 (none)
+    const rows = fake.messageQueue.rows.filter((r) => r.type === 'fee_reminder');
+    expect(rows).toHaveLength(2);
+    const stu1 = rows.find((r) => r.studentId === 'stu-1')!;
+    expect(stu1.body).toContain('Abdul Raza');
+    expect(stu1.body).toContain('Ahmed Raza');
+    expect(stu1.body).not.toContain('{father_name}');
+    expect(stu1.body).not.toContain('{section}');
+    expect(stu1.body).not.toContain('{student_name}');
+    expect(rows.find((r) => r.studentId === 'stu-2')).toBeUndefined();
+  });
 });
 
 describe('runFeeFollowup', () => {

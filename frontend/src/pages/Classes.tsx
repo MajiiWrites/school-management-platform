@@ -596,6 +596,13 @@ export function ClassDetailPage() {
   const [students, setStudents] = useState<Student[]>([]);
   const [loading, setLoading] = useState(true);
   const [listLoading, setListLoading] = useState(false);
+  // 2026-12-03: the whole Students panel used to be replaced by a
+  // full-page spinner on EVERY search keystroke (each debounced fetch
+  // set listLoading) — the list flashed, focus was lost, and typing
+  // felt broken. The panel stays mounted after the first load; the
+  // spinner shows only before it, and later loads use the panel's own
+  // `searching` indicator (same pattern as Students.tsx `hasLoaded`).
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState('');
   // Round 5 (F1): same server-side pagination + search + flag filter as
   // the Students page — this detail view used to cap at 200 rows (API
@@ -642,7 +649,10 @@ export function ClassDetailPage() {
         setError('Could not load students.');
       })
       .finally(() => {
-        if (searchAbort.current === controller) setListLoading(false);
+        if (searchAbort.current === controller) {
+          setListLoading(false);
+          setHasLoaded(true);
+        }
       });
   }, [id, page, debouncedSearch, flagFilter]);
 
@@ -665,7 +675,7 @@ export function ClassDetailPage() {
         </p>
       </div>
       {error && <ErrorBanner message={error} onRetry={loadStudents} />}
-      {listLoading ? (
+      {!hasLoaded ? (
         <Spinner label="Loading students…" />
       ) : (
         <StudentsPanel

@@ -28,6 +28,9 @@ export interface ParsedRow {
   parent_name: string | null;
   duplicate?: boolean;
   duplicate_reason?: string | null;
+  /** Vision-model row confidence 0..1 (vision path only). Absent =
+   * unknown — the review screen never highlights such rows. */
+  confidence?: number | null;
 }
 
 const URDU_RUN = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+(?:\s+[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+)*/g;
@@ -196,8 +199,18 @@ function maskOf(normalized: string): string {
  * (siblings share a number). Roll collisions are still flagged.
  * `duplicate_reason` is 'already_enrolled' for a triple match,
  * 'duplicate_roll_no' for a roll collision.
+ * `schoolExisting` (optional): the SCHOOL-wide student list used ONLY
+ * for triple flagging — a triple enrolled in another class must still
+ * flag (the Class 5 vs Class Matric case). Rolls keep coming from
+ * `existing` (this class only): roll numbers are per-class, so the
+ * class max must not see other classes' rolls. Defaults to `existing`
+ * when the caller has no school-wide list.
  */
-export function parseStudentList(rawText: string, existing: ExistingStudent[] = []): ParsedRow[] {
+export function parseStudentList(
+  rawText: string,
+  existing: ExistingStudent[] = [],
+  schoolExisting: ExistingStudent[] = existing,
+): ParsedRow[] {
   const parsed: ParsedRow[] = [];
   for (const line of rawText.split(/\r?\n/)) {
     const row = parseLine(line);
@@ -217,7 +230,9 @@ export function parseStudentList(rawText: string, existing: ExistingStudent[] = 
   // carry the stored hash directly — both end up at the same key.
   const tripleOf = (name: string, parentName: string | null, phoneHash: string | null): string =>
     `${normalizeName(name)}|${normalizeName(parentName ?? '')}|${phoneHash ?? ''}`;
-  const existingTriples = new Set(existing.map((s) => tripleOf(s.name, s.parent_name ?? null, s.parent_phone_hash ?? null)));
+  const existingTriples = new Set(
+    schoolExisting.map((s) => tripleOf(s.name, s.parent_name ?? null, s.parent_phone_hash ?? null)),
+  );
   const existingRolls = new Set(
     existing.map((s) => s.roll_no).filter((r): r is number => r !== null && r !== undefined),
   );

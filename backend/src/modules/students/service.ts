@@ -780,6 +780,10 @@ export interface ImportRow {
   name: string;
   name_ur?: string | null;
   roll_no?: number | null;
+  /** Raw roll text when it is not a positive whole number (e.g. "12abc",
+   * "-3", "0") — previewImport rejects the row instead of silently
+   * storing null or truncating to 12 (2026-12-03). */
+  roll_raw?: string | null;
   parent_name?: string | null;
   parent_phone?: string | null;
   // 6B: extended profile columns accepted in the import file.
@@ -804,6 +808,8 @@ export interface ImportPreview {
   total: number;
   valid: number;
   duplicates_flagged: number;
+  /** Exact duplicates imported because the admin overrode the flag. */
+  duplicates_overridden: number;
   invalid_rows: Array<{ row: number; reason: string }>;
   preview: ImportPreviewRow[];
 }
@@ -811,12 +817,18 @@ export interface ImportPreview {
 export interface ImportResult {
   imported: number;
   duplicates_flagged: number;
+  /** Exact duplicates imported because the admin overrode the flag. */
+  duplicates_overridden: number;
   invalid_rows: Array<{ row: number; reason: string }>;
   saved_ids: string[];
 }
 
 /** Minimal RFC-4180 CSV parser (quoted fields, CRLF). */
 export function parseCsvText(text: string): string[][] {
+  // UTF-8 BOM (Excel writes it for Urdu files): strip it explicitly so
+  // the first header cell is "name", not "\uFEFFname". (trim() happened
+  // to hide it; headerless files and raw grids did not get that cover.)
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const rows: string[][] = [];
   let field = '';
   let row: string[] = [];
@@ -859,12 +871,58 @@ export function parseCsvText(text: string): string[][] {
   return rows.filter((r) => r.some((c) => c.trim() !== ''));
 }
 
+/** Header aliases for the import template (spec: Name, Parent Name,
+ * Roll, Phone, Class, Section) plus the 13 stored column names. The old
+ * lookup matched ONLY the stored names, so a spec-header file silently
+ * dropped Roll and Phone ("roll"/"phone" never matched "roll_no" /
+ * "parent_phone"). */
+const IMPORT_HEADER_ALIASES: Record<string, string[]> = {
+  name: ['name', 'student_name', 'student'],
+  parent_name: ['parent_name', 'parent', 'guardian_name'],
+  roll_no: ['roll_no', 'roll', 'roll_number', 'rollno'],
+  parent_phone: ['parent_phone', 'phone', 'parent_number', 'mobile', 'parent_mobile'],
+  father_name: ['father_name', 'father'],
+  admission_no: ['admission_no', 'admission_number', 'admission'],
+  date_of_birth: ['date_of_birth', 'dob', 'birth_date'],
+  gender: ['gender'],
+  address: ['address'],
+  admission_date: ['admission_date', 'date_of_admission'],
+  name_ur: ['name_ur', 'name_urdu'],
+  parent2_name: ['parent2_name', 'parent_2_name', 'second_parent_name'],
+  parent2_phone: ['parent2_phone', 'parent_2_phone', 'second_parent_phone'],
+};
+const KNOWN_IMPORT_HEADERS = new Set(Object.values(IMPORT_HEADER_ALIASES).flat());
+
 export function rowsToImportRows(grid: string[][]): ImportRow[] {
   if (grid.length === 0) return [];
-  const headers = grid[0].map((h) => h.trim().toLowerCase().replace(/\s+/g, '_'));
-  const idx = (name: string): number => headers.indexOf(name);
+  const normRow = (r: string[]): string[] => r.map((h) => (h ?? '').trim().toLowerCase().replace(/\s+/g, '_'));
+  const firstNorm = normRow(grid[0]);
+  // Headerless files (data from row 1, no header row) used to lose row 1
+  // entirely — it was read as headers. Detect: the first row carries a
+  // known header token. Otherwise map positionally: Name, Parent Name,
+  // Roll, Phone (the template's column order).
+  const hasHeader = firstNorm.some((h) => KNOWN_IMPORT_HEADERS.has(h));
+  const headers = hasHeader ? firstNorm : [];
+  const startRow = hasHeader ? 1 : 0;
+  const col = (field: string, positional: number): number => {
+    if (!hasHeader) return positional;
+    for (const alias of IMPORT_HEADER_ALIASES[field] ?? [field]) {
+      const i = headers.indexOf(alias);
+      if (i >= 0) return i;
+    }
+    return -1;
+  };
+  const nameCol = col('name', 0);
+  const parentNameCol = col('parent_name', 1);
+  const rollCol = col('roll_no', 2);
+  const phoneCol = col('parent_phone', 3);
+  const cellAt = (r: string[], c: number): string => (c >= 0 ? (r[c] ?? '').trim() : '');
+  const cell = (r: string[], field: string): string | null => {
+    const v = cellAt(r, col(field, -1));
+    return v || null;
+  };
   const out: ImportRow[] = [];
-  for (let i = 1; i < grid.length; i++) {
+  for (let i = startRow; i < grid.length; i++) {
     const r = grid[i];
     // Round 5 (F10): a row with an empty name used to be skipped silently
     // here (`if (!name) continue`) before validation ever saw it — the
@@ -876,27 +934,38 @@ export function rowsToImportRows(grid: string[][]): ImportRow[] {
     if (!hasContent) continue;
     // Dec 2026: a name column carrying its row serial ("20 Laiba Shah")
     // must not store the serial — same strip as the OCR parsers.
-    const name = stripLeadingSerial((r[idx('name')] ?? '').trim());
-    const rollRaw = (r[idx('roll_no')] ?? '').trim();
-    const rollNo = rollRaw === '' ? null : Number.parseInt(rollRaw, 10);
-    const cell = (h: string): string | null => {
-      const v = (r[idx(h)] ?? '').trim();
-      return v || null;
-    };
+    const name = stripLeadingSerial(cellAt(r, nameCol));
+    // Roll: STRICT. The old parseInt truncated "12abc" to 12, stored
+    // non-numeric rolls as null, and stored 0/negatives. Anything that
+    // is not a positive whole number is carried as roll_raw so
+    // previewImport rejects the row with a visible reason.
+    const rollRawText = cellAt(r, rollCol);
+    let rollNo: number | null = null;
+    let rollRaw: string | null = null;
+    if (rollRawText !== '') {
+      if (/^\d+$/.test(rollRawText)) {
+        const n = Number.parseInt(rollRawText, 10);
+        if (n > 0) rollNo = n;
+        else rollRaw = rollRawText;
+      } else {
+        rollRaw = rollRawText;
+      }
+    }
     out.push({
       name,
-      name_ur: cell('name_ur'),
-      roll_no: rollNo !== null && !Number.isNaN(rollNo) ? rollNo : null,
-      parent_name: cell('parent_name'),
-      parent_phone: cell('parent_phone'),
-      father_name: cell('father_name'),
-      admission_no: cell('admission_no'),
-      date_of_birth: cell('date_of_birth'),
-      gender: cell('gender'),
-      address: cell('address'),
-      admission_date: cell('admission_date'),
-      parent2_name: cell('parent2_name'),
-      parent2_phone: cell('parent2_phone'),
+      name_ur: cell(r, 'name_ur'),
+      roll_no: rollNo,
+      roll_raw: rollRaw,
+      parent_name: cell(r, 'parent_name') ?? (parentNameCol >= 0 ? cellAt(r, parentNameCol) || null : null),
+      parent_phone: cell(r, 'parent_phone') ?? (phoneCol >= 0 ? cellAt(r, phoneCol) || null : null),
+      father_name: cell(r, 'father_name'),
+      admission_no: cell(r, 'admission_no'),
+      date_of_birth: cell(r, 'date_of_birth'),
+      gender: cell(r, 'gender'),
+      address: cell(r, 'address'),
+      admission_date: cell(r, 'admission_date'),
+      parent2_name: cell(r, 'parent2_name'),
+      parent2_phone: cell(r, 'parent2_phone'),
     });
   }
   return out;
@@ -940,6 +1009,7 @@ export async function previewImport(
   schoolId: string,
   classId: string,
   rows: ImportRow[],
+  opts?: { allowExactDuplicate?: boolean },
 ): Promise<ImportPreview> {
   await assertClassInSchool(db, schoolId, classId);
   const existing = await db.student.findMany({ where: { schoolId: schoolId, deletedAt: null } });
@@ -955,6 +1025,7 @@ export async function previewImport(
   const preview: ImportPreviewRow[] = [];
   const invalid_rows: Array<{ row: number; reason: string }> = [];
   let duplicates = 0;
+  let overridden = 0;
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     const rowNo = i + 2; // 1-based incl. header
@@ -966,7 +1037,23 @@ export async function previewImport(
       duplicates += 1;
       return { row: rowNo, status: 'duplicate', reason, data: row };
     };
+    // An exact duplicate the admin explicitly overrode imports as a
+    // genuine second enrolment (2026-12-03: a real second enrolment
+    // with the same triple was unimportable before). Counted
+    // separately, never hidden inside `duplicates_flagged`.
+    const dupeOrOverride = (reason: string, rowKey: string): ImportPreviewRow => {
+      if (opts?.allowExactDuplicate) {
+        overridden += 1;
+        seenTriples.add(rowKey);
+        return { row: rowNo, status: 'ok', reason: 'Duplicate enrolment imported (admin override)', data: row };
+      }
+      return dupe(reason);
+    };
     if (!row.name || !row.name.trim()) { preview.push(fail('Missing student name')); continue; }
+    // Roll text that is not a positive whole number ("12abc", "-3",
+    // "0") is rejected here instead of being silently truncated or
+    // nulled by the parser (2026-12-03).
+    if (row.roll_raw) { preview.push(fail(`Invalid roll number: "${row.roll_raw}" (use a positive whole number)`)); continue; }
     const norm = normalizeName(row.name);
     if (row.parent_phone) {
       if (!normalizePhone(row.parent_phone)) { preview.push(fail(`Invalid parent phone: ${row.parent_phone}`)); continue; }
@@ -1003,7 +1090,7 @@ export async function previewImport(
       const rowHash = sha256Hex(normalizePhone(row.parent_phone)!);
       const rowKey = exactDuplicateKey(row.name, row.parent_name ?? null, rowHash);
       if (existingTriples.has(rowKey) || seenTriples.has(rowKey)) {
-        preview.push(dupe(`"${row.name.trim()}" is already enrolled (same name, parent name and parent number)`));
+        preview.push(dupeOrOverride(`"${row.name.trim()}" is already enrolled (same name, parent name and parent number)`, rowKey));
         continue;
       }
       seenTriples.add(rowKey);
@@ -1013,7 +1100,7 @@ export async function previewImport(
       // twice in one file is still caught.
       const rowKey = exactDuplicateKey(row.name, row.parent_name ?? null, null);
       if (existingTriples.has(rowKey) || seenTriples.has(rowKey)) {
-        preview.push(dupe(`"${row.name.trim()}" is already enrolled (same name and parent name, no parent number)`));
+        preview.push(dupeOrOverride(`"${row.name.trim()}" is already enrolled (same name and parent name, no parent number)`, rowKey));
         continue;
       }
       seenTriples.add(rowKey);
@@ -1021,7 +1108,7 @@ export async function previewImport(
     preview.push({ row: rowNo, status: 'ok', reason: null, data: row });
   }
   const valid = preview.filter((p) => p.status === 'ok').length;
-  return { total: rows.length, valid, duplicates_flagged: duplicates, invalid_rows, preview };
+  return { total: rows.length, valid, duplicates_flagged: duplicates, duplicates_overridden: overridden, invalid_rows, preview };
 }
 
 export async function importStudents(
@@ -1030,11 +1117,12 @@ export async function importStudents(
   classId: string,
   rows: ImportRow[],
   actorId?: string,
+  opts?: { allowExactDuplicate?: boolean },
 ): Promise<ImportResult> {
   // Single validation path: preview first, then create only 'ok' rows.
   // All imports are DRAFT until this confirmed import runs.
-  const preview = await previewImport(db, schoolId, classId, rows);
-  const result: ImportResult = { imported: 0, duplicates_flagged: preview.duplicates_flagged, invalid_rows: preview.invalid_rows, saved_ids: [] };
+  const preview = await previewImport(db, schoolId, classId, rows, opts);
+  const result: ImportResult = { imported: 0, duplicates_flagged: preview.duplicates_flagged, duplicates_overridden: preview.duplicates_overridden, invalid_rows: [...preview.invalid_rows], saved_ids: [] };
   for (const item of preview.preview) {
     if (item.status !== 'ok') continue;
     const row = item.data;
@@ -1052,34 +1140,54 @@ export async function importStudents(
       phone2Enc = encryptPhone(normalized2);
       phone2Hash = sha256Hex(normalized2);
     }
-    const created = await db.student.create({
-      data: {
-        schoolId: schoolId,
-        classId: classId,
-        name: row.name.trim(),
-        nameUr: row.name_ur || null,
-        rollNo: row.roll_no ?? null,
-        parentName: row.parent_name || null,
-        parentPhoneEnc: phoneEnc,
-        parentPhoneHash: phoneHash,
-        status: 'active',
-        fatherName: row.father_name?.trim() || null,
-        admissionNo: row.admission_no?.trim() || null,
-        dateOfBirth: row.date_of_birth ? new Date(row.date_of_birth) : null,
-        gender: row.gender?.trim().toLowerCase() || null,
-        address: row.address?.trim() || null,
-        admissionDate: row.admission_date ? new Date(row.admission_date) : null,
-        parent2Name: row.parent2_name?.trim() || null,
-        parent2PhoneEnc: phone2Enc,
-        parent2PhoneHash: phone2Hash,
-        parent2OptOut: false,
-      },
-    });
+    let created;
+    try {
+      created = await db.student.create({
+        data: {
+          schoolId: schoolId,
+          classId: classId,
+          name: row.name.trim(),
+          nameUr: row.name_ur || null,
+          rollNo: row.roll_no ?? null,
+          parentName: row.parent_name || null,
+          parentPhoneEnc: phoneEnc,
+          parentPhoneHash: phoneHash,
+          status: 'active',
+          fatherName: row.father_name?.trim() || null,
+          admissionNo: row.admission_no?.trim() || null,
+          dateOfBirth: row.date_of_birth ? new Date(row.date_of_birth) : null,
+          gender: row.gender?.trim().toLowerCase() || null,
+          address: row.address?.trim() || null,
+          admissionDate: row.admission_date ? new Date(row.admission_date) : null,
+          parent2Name: row.parent2_name?.trim() || null,
+          parent2PhoneEnc: phone2Enc,
+          parent2PhoneHash: phone2Hash,
+          parent2OptOut: false,
+        },
+      });
+    } catch (err) {
+      // P2002 (2026-12-03): preview checks LIVE rows only, but the
+      // unique index also covers soft-deleted students — a roll or
+      // admission number held by a Recycle Bin row used to 500 the
+      // whole batch mid-way (earlier rows already saved). Record the
+      // row as invalid with the recovery hint and continue; anything
+      // else still fails loudly.
+      if ((err as { code?: string })?.code === 'P2002') {
+        const target = (err as { meta?: { target?: unknown } })?.meta?.target;
+        const targetText = Array.isArray(target) ? target.join(', ') : '';
+        result.invalid_rows.push({
+          row: item.row,
+          reason: `Roll or admission number is already held by another record${targetText ? ` (${targetText})` : ''} — it may belong to a deleted student in the Recycle Bin. Restore or permanently delete that record, then import this row again.`,
+        });
+        continue;
+      }
+      throw err;
+    }
     result.imported += 1;
     result.saved_ids.push(created.id);
     await logCreate(db, { schoolId, actorId: actorId ?? null, entity: 'student', entityId: created.id, after: changeView(created) });
   }
-  await writeAudit(db, { schoolId, actorId: actorId ?? null, actorType: 'user', action: 'student.import', entity: 'class', entityId: classId, details: { imported: result.imported, duplicates: result.duplicates_flagged, invalid: result.invalid_rows.length } });
+  await writeAudit(db, { schoolId, actorId: actorId ?? null, actorType: 'user', action: 'student.import', entity: 'class', entityId: classId, details: { imported: result.imported, duplicates: result.duplicates_flagged, overridden: result.duplicates_overridden, invalid: result.invalid_rows.length } });
   return result;
 }
 

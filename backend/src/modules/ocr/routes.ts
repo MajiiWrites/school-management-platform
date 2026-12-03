@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { OcrService, OcrUnavailableError, type OcrDb } from './service.js';
+import { requireAdminOrClerk } from '../../middleware/rbac.js';
 
 export interface AuthedRequest extends Request {
   schoolId?: string;
@@ -107,6 +108,13 @@ export function createOcrRouter(deps: OcrRouterDeps): Router {
   router.post(
     '/classes/:id/ocr-upload',
     deps.auth,
+    // 2026-12-03: upload + confirm were the ONE write path with zero
+    // role check — any authenticated role (incl. principal) could
+    // upload a list and confirm students into the school, bypassing
+    // the approval queue every other write goes through. Upload and
+    // confirm now require admin/clerk, like CSV import. Review + image
+    // stay readable by any authenticated school role (read-only).
+    requireAdminOrClerk,
     upload.single('image'),
     asyncHandler(async (req, res) => {
       try {
@@ -191,6 +199,7 @@ export function createOcrRouter(deps: OcrRouterDeps): Router {
   router.post(
     '/classes/:id/ocr-upload/:upload_id/confirm',
     deps.auth,
+    requireAdminOrClerk,
     asyncHandler(async (req, res) => {
       try {
         const schoolId = req.schoolId;

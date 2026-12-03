@@ -681,8 +681,13 @@ export function createPrismaMessagingStore(prisma: any): MessagingStore {
           include: { class: { select: { name: true, section: true } } },
         });
       } else if (query.filter === 'fee_unpaid') {
+        // D-12 (2026-12-03): balance > 0 means 'unpaid' OR 'partial'
+        // (the GENERATED status derives from amountPaid+discount vs
+        // amountDue) — the old filter used 'unpaid' only, so partial
+        // payers with a remaining balance were never messaged. This
+        // matches the monthly-reminder job, which uses balance > 0.
         const records: any[] = await prisma.feeRecord.findMany({
-          where: { schoolId, month, status: 'unpaid', deletedAt: null },
+          where: { schoolId, month, status: { in: ['unpaid', 'partial'] }, deletedAt: null },
           select: { studentId: true },
         });
         let ids = [...new Set(records.map((r) => r.studentId))];

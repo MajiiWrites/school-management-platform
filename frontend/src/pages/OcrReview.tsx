@@ -128,7 +128,13 @@ export default function OcrReviewPage() {
       setUpload(data);
       setRows(data.rows);
       void loadImage(data.upload_id);
-      push('success', `OCR found ${data.rows.length} rows — review them below before saving.`);
+      // Gated uploads carry zero rows and the retake message in
+      // warnings — never announce "0 rows found" as a normal result.
+      if (data.gate === 'unreadable') {
+        push('error', 'Photo could not be read, retake or upload a clearer one');
+      } else {
+        push('success', `OCR found ${data.rows.length} rows — review them below before saving.`);
+      }
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -176,11 +182,18 @@ export default function OcrReviewPage() {
     setConfirmingSave(false);
     setSaving(true);
     try {
-      const res = await api<{ saved: number; skipped_duplicates: number }>(
+      const res = await api<{ saved: number; skipped_duplicates: number; skipped?: Array<{ reason: string }> }>(
         `/classes/${classId}/ocr-upload/${upload.upload_id}/confirm`,
         { method: 'POST', body: { rows: cleaned } },
       );
-      push('success', `Saved ${res.saved} students (${res.skipped_duplicates} duplicates skipped).`);
+      // Say WHY rows were skipped: the old toast called every skip a
+      // "duplicate", hiding invalid-phone skips (a mistyped number
+      // looked like a duplicate enrolment).
+      const reasons = (res.skipped ?? []).map((s) => s.reason).filter(Boolean);
+      const reasonNote = reasons.length > 0
+        ? ` Skipped: ${reasons.slice(0, 2).join('; ')}${reasons.length > 2 ? ` (+${reasons.length - 2} more)` : ''}.`
+        : '';
+      push('success', `Saved ${res.saved} students (${res.skipped_duplicates} row(s) skipped).${reasonNote}`);
       navigate(`/classes/${classId}`);
     } catch (e) {
       push('error', errText(e));
@@ -204,7 +217,7 @@ export default function OcrReviewPage() {
 
       {error && <ErrorBanner message={error} />}
 
-      {upload && (
+      {upload && upload.gate !== 'unreadable' && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800" role="alert">
           ⚠️ Review before saving — OCR may contain errors. Nothing is saved until you confirm.
           {missingPhoneCount > 0 && ` ${missingPhoneCount} row(s) have no parent number (shown as —); they will appear under Parents → Missing number, and SMS will skip them.`}
@@ -229,7 +242,8 @@ export default function OcrReviewPage() {
             Clear, well-lit photos work best. Roll numbers and parent phone numbers are picked up when present.
             Tables with Student / Parent / Number columns are read column by column.
             Names are kept exactly as written on the list — nothing is corrected or re-spelled. Serial numbers
-            (Sr#) are removed from names and used as roll numbers, continuing after the class's existing rolls.
+            (Sr#) are removed from names and only set the order of the rows — roll numbers continue after the
+            class&apos;s existing rolls.
           </p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <Button disabled={uploading} onClick={() => galleryRef.current?.click()}>
@@ -300,10 +314,34 @@ export default function OcrReviewPage() {
 
       {upload && (
         <>
+          {upload.gate === 'unreadable' ? (
+            <Card className="p-6 text-center">
+              <p className="text-4xl">📷</p>
+              <p className="mt-2 font-medium text-slate-800">Photo could not be read, retake or upload a clearer one</p>
+              <p className="mt-1 text-sm text-slate-500">
+                The photo did not produce any readable student rows, so nothing was filled in. Check the photo
+                below — if the names are visible to you, try a straighter, brighter retake.
+              </p>
+              {imageUrl ? (
+                <div className="mx-auto mt-4 max-w-md">
+                  <ImageZoom src={imageUrl} alt="Original photo of the student list" />
+                </div>
+              ) : (
+                <p className="mt-2 text-sm text-slate-500">Loading the photo…</p>
+              )}
+              <div className="mt-4 flex justify-center gap-2">
+                <Button variant="secondary" onClick={() => { setUpload(null); setRows([]); setImageUrl(null); }}>Upload a different photo</Button>
+              </div>
+            </Card>
+          ) : (
+            <>
           <Card className="p-4">
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="blue">{rows.length} rows found</Badge>
               {duplicates > 0 && <Badge tone="amber">{duplicates} possible duplicate(s)</Badge>}
+              {rows.some((r) => r.confidence !== undefined && r.confidence !== null && r.confidence < 0.7) && (
+                <span className="text-xs text-slate-600">Yellow rows were read with low confidence — check them against the photo.</span>
+              )}
               <button className="ml-auto text-sm font-medium text-brand-700 hover:underline" onClick={() => setShowRaw((v) => !v)}>
                 {showRaw ? 'Hide raw OCR text' : 'Show raw OCR text'}
               </button>
@@ -350,8 +388,12 @@ export default function OcrReviewPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {rows.map((r, i) => {
+                    // Low-confidence rows (vision only, < 0.7) get a
+                    // yellow tint + a "Check photo" badge so the admin
+                    // verifies them against the photo before saving.
+                    const lowConf = r.confidence !== undefined && r.confidence !== null && r.confidence < 0.7;
                     return (
-                    <tr key={i} className={r.duplicate ? 'bg-amber-50' : ''}>
+                    <tr key={i} className={r.duplicate ? 'bg-amber-50' : lowConf ? 'bg-yellow-50' : ''}>
                       <td className="px-3 py-2 text-slate-500">{i + 1}</td>
                       <td className="px-3 py-2">
                         <input
@@ -393,6 +435,11 @@ export default function OcrReviewPage() {
                             <Badge tone="amber">Duplicate?</Badge>
                           </span>
                         )}
+                        {!r.duplicate && lowConf && (
+                          <span title="This row was read with low confidence — check it against the photo before saving.">
+                            <Badge tone="amber">Check photo</Badge>
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-2">
                         <button className="text-sm font-medium text-red-600 hover:underline" onClick={() => setPendingRemoveRow(i)}>
@@ -416,6 +463,8 @@ export default function OcrReviewPage() {
               {saving ? 'Saving…' : `Confirm & save ${rows.filter((r) => r.name.trim()).length} students`}
             </Button>
           </div>
+            </>
+          )}
         </>
       )}
       <ConfirmDialog

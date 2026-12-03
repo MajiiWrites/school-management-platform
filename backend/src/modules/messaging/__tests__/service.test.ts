@@ -415,6 +415,30 @@ describe('buildAbsentDrafts', () => {
     expect(r2.skipped[0].reason).toBe('already_queued');
   });
 
+  it('reopens a CANCELLED draft instead of blocking re-drafting (D-4, 2026-12-03)', async () => {
+    const input = {
+      ...base,
+      records: [{ studentId: 's1', status: 'absent' as const }],
+      students: [student('s1')],
+    };
+    const r1 = await buildAbsentDrafts(deps, input);
+    expect(r1.created).toBe(1);
+    const row = store.queue[0];
+    // The draft was cancelled (student stopped being absent / day was
+    // not a school day) — a NEW absence must draft again, not skip.
+    await store.updateQueue(row.id, { status: 'cancelled', error: 'stale', approvedBy: 'admin-1', approvedAt: new Date() }, SCHOOL.id);
+    const r2 = await buildAbsentDrafts(deps, input);
+    expect(r2.created).toBe(1);
+    expect(r2.skipped).toHaveLength(0);
+    // The dedupe key is UNIQUE: the cancelled row is reopened, not duplicated.
+    expect(store.queue).toHaveLength(1);
+    expect(store.queue[0].status).toBe('queued');
+    expect(store.queue[0].error).toBeNull();
+    expect(store.queue[0].attempts).toBe(0);
+    expect(store.queue[0].approvedAt).toBeNull();
+    expect(store.queue[0].body).toContain('Student s1');
+  });
+
   it('excludes opted-out parents', async () => {
     const res = await buildAbsentDrafts(deps, {
       ...base,

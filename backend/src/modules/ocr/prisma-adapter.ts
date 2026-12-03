@@ -16,7 +16,7 @@ export interface PrismaLike {
   };
   student: {
     findMany(args: {
-      where: { schoolId: string; classId: string; deletedAt: null };
+      where: { schoolId: string; classId?: string; deletedAt: null };
       select: { name: true; rollNo: true; parentName: true; parentPhoneHash: true };
     }): Promise<{ name: string; rollNo: number | null; parentName: string | null; parentPhoneHash: string | null }[]>;
     createMany(args: {
@@ -85,6 +85,18 @@ export function prismaOcrDb(prisma: PrismaLike): OcrDb {
       // list query filters deletedAt: null (schema comment on Student).
       const rows = await prisma.student.findMany({
         where: { schoolId, classId, deletedAt: null },
+        select: { name: true, rollNo: true, parentName: true, parentPhoneHash: true },
+      });
+      return rows.map((r) => ({ name: r.name, roll_no: r.rollNo, parent_name: r.parentName, parent_phone_hash: r.parentPhoneHash }));
+    },
+    async listSchoolStudents(schoolId) {
+      // School-wide list for exact-triple duplicate checks: a triple
+      // enrolled in ANOTHER class must still flag/skip (the Class 5 vs
+      // Class Matric case). Same soft-delete exclusion as listStudents.
+      // Rolls are never taken from this list (per-class) — callers use
+      // listStudents for roll math.
+      const rows = await prisma.student.findMany({
+        where: { schoolId, deletedAt: null },
         select: { name: true, rollNo: true, parentName: true, parentPhoneHash: true },
       });
       return rows.map((r) => ({ name: r.name, roll_no: r.rollNo, parent_name: r.parentName, parent_phone_hash: r.parentPhoneHash }));

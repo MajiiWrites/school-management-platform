@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { api, ApiClientError } from '../lib/api';
+import { api, ApiClientError, apiDownload } from '../lib/api';
 import { useIsCollege } from '../lib/college';
 import type { ClassItem, Student } from '../lib/types';
 import { displayClass, normalizePkPhone } from '../lib/utils';
@@ -25,13 +25,14 @@ interface ImportPreviewItem {
   row: number;
   status: 'ok' | 'duplicate' | 'invalid';
   reason: string | null;
-  data: { name: string; roll_no?: number | null; parent_phone?: string | null; admission_no?: string | null };
+  data: { name: string; roll_no?: number | null; parent_name?: string | null; parent_phone?: string | null; admission_no?: string | null };
 }
 
 interface ImportPreview {
   total: number;
   valid: number;
   duplicates_flagged: number;
+  duplicates_overridden: number;
   invalid_rows: Array<{ row: number; reason: string }>;
   preview: ImportPreviewItem[];
 }
@@ -120,6 +121,9 @@ export default function StudentsPanel({
   const [pendingRemove, setPendingRemove] = useState<Student | null>(null);
   const [pendingImport, setPendingImport] = useState<File | null>(null);
   const [preview, setPreview] = useState<{ file: File; data: ImportPreview } | null>(null);
+  // Admin override for exact duplicates (genuine second enrolment).
+  // Reset for each new file; re-previewing applies it to the preview.
+  const [allowDupes, setAllowDupes] = useState(false);
   // Dec 2026: serial-number cleanup (names like "20 Laiba Shah").
   const [cleanupPreview, setCleanupPreview] = useState<{
     items: Array<{ id: string; name: string; proposed: string }>;
@@ -177,12 +181,14 @@ export default function StudentsPanel({
 
   // 6B: preview-before-import — validate the file first, show the table,
   // and only import after the admin confirms the preview.
-  const previewImport = async (file: File) => {
+  const previewImport = async (file: File, allowExactDuplicate = false) => {
     setPreviewLoading(true);
     try {
       const form = new FormData();
       form.append('file', file);
+      if (allowExactDuplicate) form.append('allow_exact_duplicate', '1');
       const data = await api<ImportPreview>(`/classes/${classId}/students/import-preview`, { method: 'POST', body: form });
+      setAllowDupes(allowExactDuplicate);
       setPreview({ file, data });
     } catch (e) {
       push('error', errText(e));
@@ -191,12 +197,13 @@ export default function StudentsPanel({
     }
   };
 
-  const importCsv = async (file: File) => {
+  const importCsv = async (file: File, allowExactDuplicate = false) => {
     setImporting(true);
     try {
       const form = new FormData();
       form.append('file', file);
-      const res = await api<{ imported: number; duplicates_flagged: number; invalid_rows: Array<{ row: number; reason: string }> | number }>(
+      if (allowExactDuplicate) form.append('allow_exact_duplicate', '1');
+      const res = await api<{ imported: number; duplicates_flagged: number; duplicates_overridden?: number; invalid_rows: Array<{ row: number; reason: string }> | number }>(
         `/classes/${classId}/students/import-csv`,
         { method: 'POST', body: form },
       );
@@ -207,9 +214,10 @@ export default function StudentsPanel({
       const invalidCount = Array.isArray(res.invalid_rows) ? res.invalid_rows.length : res.invalid_rows;
       // Round 5 (F7): "Imported 1 students (… 1 invalid rows)" — pluralise.
       const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+      const overriddenNote = res.duplicates_overridden ? ` (${plural(res.duplicates_overridden, 'duplicate', 'duplicates')} imported by override)` : '';
       push(
         'success',
-        `Imported ${plural(res.imported, 'student', 'students')} (${plural(res.duplicates_flagged, 'duplicate', 'duplicates')} flagged, ${plural(invalidCount, 'invalid row', 'invalid rows')}).`,
+        `Imported ${plural(res.imported, 'student', 'students')} (${plural(res.duplicates_flagged, 'duplicate', 'duplicates')} flagged, ${plural(invalidCount, 'invalid row', 'invalid rows')}).${overriddenNote}`,
       );
       // Refresh list
       if (serverPaged && onRefresh) onRefresh();
@@ -321,6 +329,13 @@ export default function StudentsPanel({
             onClick={() => fileRef.current?.click()}
           >
             {previewLoading ? 'Checking file…' : importing ? 'Importing…' : 'Import CSV / Excel'}
+          </Button>
+          <Button
+            variant="secondary"
+            title="Download the CSV template (Name, Parent Name, Roll, Phone, Class, Section) — UTF-8 with BOM, so Excel shows Urdu correctly."
+            onClick={() => void apiDownload(`/classes/${classId}/students/import-template`, 'student-import-template.csv').catch((e) => push('error', errText(e)))}
+          >
+            Download template
           </Button>
           <input
             ref={fileRef}
@@ -514,11 +529,13 @@ export default function StudentsPanel({
             {preview.data.invalid_rows.length} invalid. Only valid rows will be imported.
           </p>
           <div className="max-h-80 overflow-auto rounded-xl border border-slate-200">
-            <table className="w-full min-w-[520px] text-sm">
+            <table className="w-full min-w-[640px] text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
                   <th className="px-3 py-2">Row</th>
                   <th className="px-3 py-2">Student</th>
+                  <th className="px-3 py-2">Parent</th>
+                  <th className="px-3 py-2">Phone</th>
                   <th className="px-3 py-2">Roll</th>
                   <th className="px-3 py-2">Status</th>
                   <th className="px-3 py-2">Note</th>
@@ -529,6 +546,8 @@ export default function StudentsPanel({
                   <tr key={r.row} className={r.status === 'ok' ? '' : r.status === 'duplicate' ? 'bg-amber-50' : 'bg-red-50'}>
                     <td className="px-3 py-2">{r.row}</td>
                     <td className="px-3 py-2 font-medium">{r.data.name}</td>
+                    <td className="px-3 py-2">{r.data.parent_name ?? '—'}</td>
+                    <td className="px-3 py-2">{r.data.parent_phone ?? '—'}</td>
                     <td className="px-3 py-2">{r.data.roll_no ?? '—'}</td>
                     <td className="px-3 py-2">
                       {r.status === 'ok' ? <Badge tone="green">Valid</Badge> : r.status === 'duplicate' ? <Badge tone="amber">Duplicate</Badge> : <Badge tone="red">Invalid</Badge>}
@@ -539,6 +558,20 @@ export default function StudentsPanel({
               </tbody>
             </table>
           </div>
+          {(preview.data.duplicates_flagged > 0 || preview.data.duplicates_overridden > 0 || allowDupes) && (
+            <label className="mt-3 flex items-start gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={allowDupes}
+                disabled={previewLoading}
+                onChange={(e) => void previewImport(preview.file, e.target.checked)}
+              />
+              <span>
+                Import duplicates too — only tick this if a flagged row is a genuinely separate enrolment with the same name, parent name and parent number (for example, a re-admission). The preview refreshes to show exactly what will be imported.
+              </span>
+            </label>
+          )}
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setPreview(null)}>Cancel</Button>
             <Button
@@ -546,7 +579,7 @@ export default function StudentsPanel({
               onClick={() => {
                 const f = preview.file;
                 setPreview(null);
-                void importCsv(f);
+                void importCsv(f, allowDupes);
               }}
             >
               {importing ? 'Importing…' : `Import ${preview.data.valid} valid ${preview.data.valid === 1 ? 'student' : 'students'}`}

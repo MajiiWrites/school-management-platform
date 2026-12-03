@@ -187,6 +187,10 @@ export interface OcrRow {
   duplicate?: boolean;
   /** Why the row was flagged: 'already_enrolled' (same name + parent + number) | 'duplicate_roll_no'. */
   duplicate_reason?: string | null;
+  /** Vision-model confidence 0..1 (vision uploads only; Tesseract rows
+   * have none). Below 0.7 the row is highlighted for checking against
+   * the photo. */
+  confidence?: number | null;
 }
 
 export interface OcrUpload {
@@ -198,6 +202,9 @@ export interface OcrUpload {
   image_url?: string;
   /** Live stage while an upload runs ('processing' | 'reading' | 'review' | 'failed'). */
   status?: string;
+  /** 'unreadable' when the garbage gate fired: no usable rows — the
+   * review screen shows the retake message instead of a table. */
+  gate?: 'unreadable';
 }
 
 export interface TeacherLinkData {

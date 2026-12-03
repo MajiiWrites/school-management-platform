@@ -476,7 +476,12 @@ export async function saveResultRows(
       obtainedMarks: obtained,
       totalMarks: total,
       percentage,
-      grade: row.grade ?? grade,
+      // The grade is COMPUTED from the percentage whenever one exists —
+      // a mis-read grade letter off a photo must never override the
+      // school's grading bands (2026-12-03). The row's own grade is
+      // kept only when there are no marks to compute from (a
+      // grade-only manual entry with no percentage).
+      grade: percentage !== null && percentage !== undefined ? grade : (row.grade ?? null),
       remarks: row.remarks?.trim() || null,
       confidence: row.confidence ?? null,
       linkedAt: studentId ? new Date() : null,

@@ -75,7 +75,12 @@ export function displayClass(c: { name: string; section: string }): string {
 export function normalizePkPhone(input: string): string | null {
   const digits = input.replace(/\D/g, '');
   let rest = digits;
-  if (rest.startsWith('92')) rest = rest.slice(2);
+  // Accept 0092… (international dialling prefix) as well as 92… and
+  // 03… — the backend accepts all three; the frontend used to reject
+  // 0092 numbers, so a valid number failed validation in the form
+  // while the server would have accepted it (2026-12-03).
+  if (rest.startsWith('0092')) rest = rest.slice(4);
+  else if (rest.startsWith('92')) rest = rest.slice(2);
   else if (rest.startsWith('0')) rest = rest.slice(1);
   if (rest.length !== 10 || !rest.startsWith('3')) return null;
   return `+92${rest}`;

@@ -267,9 +267,10 @@ function SchoolSettingsTab() {
   );
 }
 
-/** SMS sender number: the personal/school number parents see SMS coming
- * from. Saved per school; when a companion phone is linked the Messages
- * page shows that SIM alongside this number. */
+/** SMS sender number: the number shown to parents as the school's
+ * sending number. Display-only — no send path uses it: messages go out
+ * through the linked companion phone's SIM, or from the admin's own
+ * phone via Approve & SMS. Saved per school. */
 function SenderNumberSection() {
   const [s, setS] = useState<SenderNumberSettings | null>(null);
   const [number, setNumber] = useState('');
@@ -298,7 +299,7 @@ function SenderNumberSection() {
       });
       setS(d);
       setNumber(d.sender_number ?? '');
-      push('success', 'Sender number saved — parent SMS will show this number as the sender.');
+      push('success', 'Sender number saved — it is shown as the school\u2019s sending number. Messages themselves still go out through the linked companion phone\u2019s SIM.');
     } catch (err) {
       push('error', errText(err));
     } finally {
@@ -313,10 +314,11 @@ function SenderNumberSection() {
       <h2 className="text-base font-semibold">SMS sender number</h2>
       {error && <ErrorBanner message={error} />}
       <p className="mt-1 text-sm text-slate-500">
-        The personal or school number that parent SMS are sent from. Saved for this school.
+        The number shown to parents as the school&apos;s sending number. It is a label only — messages go out
+        through the linked companion phone&apos;s SIM, or from your own phone with Approve &amp; SMS.
         {s?.device_name
           ? ` Companion phone linked: ${s.device_name} (SIM ${s.device_online ? 'online' : 'offline'}) — messages go out through that phone's SIM.`
-          : ' No companion phone is linked yet — the number below is shown as the sender.'}
+          : ' No companion phone is linked yet — approved messages wait in the queue until one is linked.'}
       </p>
       <div className="mt-3 flex flex-wrap items-end gap-3">
         <Field label="Sender number" hint="A valid Pakistani mobile number, e.g. 03001234567. Leave blank to clear it.">

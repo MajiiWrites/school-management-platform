@@ -132,6 +132,37 @@ studentsRouter.get(
   }),
 );
 
+/** `allow_exact_duplicate` from query string or a multipart text field
+ * (the import form posts FormData). Only an explicit opt-in counts. */
+function allowExactDuplicateFlag(req: { query?: Record<string, unknown>; body?: Record<string, unknown> }): boolean {
+  const q = req.query?.allow_exact_duplicate;
+  const b = req.body?.allow_exact_duplicate;
+  return q === '1' || q === 'true' || b === '1' || b === 'true' || b === true;
+}
+
+/** The old BIFF `.xls` format is not OOXML — ExcelJS cannot read it and
+ * the upload 500s. Reject it with a clear message instead (2026-12-03);
+ * `.xlsx` and `.csv` stay supported. */
+function isLegacyXls(filename: string): boolean {
+  return /\.xls$/i.test(filename) && !/\.xlsx$/i.test(filename);
+}
+
+// Downloadable import template (spec Part 2): Name, Parent Name, Roll,
+// Phone, Class, Section — UTF-8 WITH BOM so Excel shows Urdu correctly.
+// Header-only on purpose: an example row would be imported by mistake.
+studentsRouter.get(
+  '/classes/:id/students/import-template',
+  requireAdminOrClerk,
+  asyncHandler(async (req, res) => {
+    const { id } = parseBody(classIdParams, req.params);
+    await service.listStudents(getDb(), schoolIdOf(req), id, { page: '1', limit: '1' });
+    const csv = String.fromCharCode(0xfeff) + 'Name,Parent Name,Roll,Phone,Class,Section\n';
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="student-import-template.csv"');
+    res.send(csv);
+  }),
+);
+
 studentsRouter.post(
   '/classes/:id/students/import-csv',
   requireAdminOrClerk,
@@ -143,13 +174,18 @@ studentsRouter.post(
       res.status(400).json({ ok: false, error: { code: 'VALIDATION', message: 'Upload a CSV or Excel file as field "file"' } });
       return;
     }
+    if (isLegacyXls(req.file.originalname)) {
+      res.status(400).json({ ok: false, error: { code: 'VALIDATION', message: 'The old .xls format is not supported — please save the file as .xlsx or .csv and try again.' } });
+      return;
+    }
+    const allowExactDuplicate = allowExactDuplicateFlag(req as never);
     const isXlsx = /\.(xlsx|xls)$/i.test(req.file.originalname);
     const rows = isXlsx
       ? await service.parseXlsxBuffer(req.file.buffer)
       : service.rowsToImportRows(service.parseCsvText(req.file.buffer.toString('utf8')));
     // 6A: clerk bulk imports go to the approval queue (202) as one bulk request.
-    if (await queueIfClerk(req, res, { actionType: 'bulk', entity: 'student', payload: { class_id: id, rows } })) return;
-    const result = await service.importStudents(getDb(), schoolIdOf(req), id, rows, req.user!.sub);
+    if (await queueIfClerk(req, res, { actionType: 'bulk', entity: 'student', payload: { class_id: id, rows, allow_exact_duplicate: allowExactDuplicate } })) return;
+    const result = await service.importStudents(getDb(), schoolIdOf(req), id, rows, req.user!.sub, { allowExactDuplicate });
     res.json({ ok: true, data: result });
   }),
 );
@@ -167,11 +203,15 @@ studentsRouter.post(
       res.status(400).json({ ok: false, error: { code: 'VALIDATION', message: 'Upload a CSV or Excel file as field "file"' } });
       return;
     }
+    if (isLegacyXls(req.file.originalname)) {
+      res.status(400).json({ ok: false, error: { code: 'VALIDATION', message: 'The old .xls format is not supported — please save the file as .xlsx or .csv and try again.' } });
+      return;
+    }
     const isXlsx = /\.(xlsx|xls)$/i.test(req.file.originalname);
     const rows = isXlsx
       ? await service.parseXlsxBuffer(req.file.buffer)
       : service.rowsToImportRows(service.parseCsvText(req.file.buffer.toString('utf8')));
-    const preview = await service.previewImport(getDb(), schoolIdOf(req), id, rows);
+    const preview = await service.previewImport(getDb(), schoolIdOf(req), id, rows, { allowExactDuplicate: allowExactDuplicateFlag(req as never) });
     res.json({ ok: true, data: preview });
   }),
 );

@@ -193,11 +193,6 @@ export async function buildAbsentDrafts(
 
     const dedupeKey = dedupeKeyAbsent(student.id, input.date);
     const existing = await store.findQueueByDedupeKey(dedupeKey, input.school.id);
-    if (existing) {
-      skipped.push({ studentId: student.id, studentName: student.name, reason: 'already_queued' });
-      continue;
-    }
-
     const body = renderTemplate(template, {
       student_name: student.name,
       father_name: student.fatherName ?? undefined,
@@ -206,6 +201,35 @@ export async function buildAbsentDrafts(
       date: input.date,
       school_name: input.school.name,
     });
+    if (existing) {
+      // D-4 (2026-12-03): a CANCELLED draft must not block re-drafting.
+      // Cancelling happens when the student stops being absent (edit) or
+      // the day turns out not to be a school day — but a NEW absence
+      // (re-submit after unlock, or absent again after an edit cycle)
+      // needs a fresh held draft. The dedupe key is UNIQUE, so a
+      // cancelled row cannot be re-created: REOPEN it (fresh body,
+      // un-approved, back in the held queue) instead of skipping.
+      // Live (approved/sent/failed/queued) rows still skip as before.
+      if (existing.status === 'cancelled') {
+        await store.updateQueue(
+          existing.id,
+          {
+            status: 'queued',
+            body,
+            scheduledFor: now(),
+            attempts: 0,
+            error: null,
+            approvedBy: null,
+            approvedAt: null,
+          },
+          input.school.id,
+        );
+        created += 1;
+        continue;
+      }
+      skipped.push({ studentId: student.id, studentName: student.name, reason: 'already_queued' });
+      continue;
+    }
 
     const { created: wasCreated } = await store.createQueue({
       schoolId: input.school.id,

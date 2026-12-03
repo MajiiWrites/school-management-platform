@@ -62,6 +62,10 @@ export function toPublicClass(c: any, studentCount?: number, today?: TodayStatus
     submitted_today: today?.submitted ?? false,
     absent_today: today?.absent ?? 0,
     present_today: today?.present ?? 0,
+    // D-1 (2026-12-03): the leave count was computed but dropped here,
+    // so the Classes card never showed "On leave" even on days with
+    // leave students. The frontend already renders leave_today.
+    leave_today: today?.leave ?? 0,
     attendance_date: today?.date ?? null,
     attendance_unlocked: today?.unlocked ?? false,
     created_at: c.createdAt,

@@ -3,7 +3,7 @@
 // Run: npx tsx --test tests/preprocess.test.ts  (from the tests/ harness dir)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readJpegOrientation, orientationToDegrees } from '../ocr-engine.js';
+import { readJpegOrientation, orientationToDegrees, OSD_MIN_CONFIDENCE } from '../ocr-engine.js';
 
 /** Build a minimal JPEG carrying an EXIF orientation tag (value `orientation`). */
 function jpegWithExif(orientation: number, littleEndian = true): Buffer {
@@ -130,7 +130,16 @@ test('preprocessImage falls back to the original file for non-images', async () 
   }
 });
 
-test('preprocessImage OSD-deskews a 90°-rotated text image back to 0°', async () => {
+test('preprocessImage does NOT deskew on a low-confidence OSD answer (OSD gate)', async () => {
+  // 2026-12-03: OSD answers in the low-confidence band are unreliable —
+  // Majid's real handwritten photo was flipped 180 deg on an OSD answer
+  // at confidence 1.51, and synthetic fixtures answer wrongly at
+  // 1.76-2.19. This fixture answers 270 deg at confidence ~2.13: the
+  // old code deskewed it (and flipped real photos the same way). The
+  // gate (OSD_MIN_CONFIDENCE = 5) leaves such photos unrotated: a
+  // sideways photo reads poorly, but a readable photo is never flipped
+  // into garbage. High-confidence deskew is pinned by the pure helper
+  // tests (osdCorrectionDegrees) in vision.test.ts.
   const lines = ['HELLO WORLD', 'STUDENT LIST', 'CLASS FIVE A', 'AHMED RAZA', 'BILAL KHAN', 'CHANDNI BIBI'];
   const svg =
     `<svg width="600" height="400" xmlns="http://www.w3.org/2000/svg"><rect width="600" height="400" fill="white"/>` +
@@ -143,11 +152,13 @@ test('preprocessImage OSD-deskews a 90°-rotated text image back to 0°', async 
   try {
     const before = await detectOrientation(src);
     assert.ok(before && before.degrees !== 0, `expected rotated input, got ${JSON.stringify(before)}`);
+    assert.ok(before.confidence < OSD_MIN_CONFIDENCE, `fixture must stay in the unreliable band, got ${JSON.stringify(before)}`);
     const res = await preprocessImage(src);
     try {
       assert.equal(res.skipped, false);
       const after = await detectOrientation(res.path);
-      assert.ok(after && after.degrees === 0, `expected 0° after deskew, got ${JSON.stringify(after)}`);
+      // Unrotated: the weak OSD answer was ignored, not applied.
+      assert.ok(after && after.degrees === before.degrees, `expected rotation unchanged (${before.degrees}), got ${JSON.stringify(after)}`);
     } finally {
       await res.cleanup();
     }

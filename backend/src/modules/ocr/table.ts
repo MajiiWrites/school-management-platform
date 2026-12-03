@@ -227,12 +227,23 @@ function assignColumn(left: number, starts: number[]): number {
 }
 
 /** Same duplicate rules as parser.ts (2026-12-03): the exact triple —
- * same normalized name + same parent name + same parent number. Same
- * name alone is NOT a duplicate and is never flagged. */
-function flagDuplicates(rows: ParsedRow[], existing: ExistingStudent[]): ParsedRow[] {
+ * same normalized name + same normalized parent name + same parent
+ * number. Same name alone is NOT a duplicate and is never flagged.
+ * Shared by the table parser, the text fallback, and the vision
+ * ingestion (vision.ts) — the ONE implementation of the rule for OCR
+ * paths; do not copy it elsewhere.
+ * `schoolExisting` (optional): school-wide list for triple flagging
+ * only; rolls stay class-scoped via `existing`. Defaults to `existing`. */
+export function flagDuplicates(
+  rows: ParsedRow[],
+  existing: ExistingStudent[],
+  schoolExisting: ExistingStudent[] = existing,
+): ParsedRow[] {
   const tripleOf = (name: string, parentName: string | null, phoneHash: string | null): string =>
     `${normalizeName(name)}|${normalizeName(parentName ?? '')}|${phoneHash ?? ''}`;
-  const existingTriples = new Set(existing.map((s) => tripleOf(s.name, s.parent_name ?? null, s.parent_phone_hash ?? null)));
+  const existingTriples = new Set(
+    schoolExisting.map((s) => tripleOf(s.name, s.parent_name ?? null, s.parent_phone_hash ?? null)),
+  );
   const existingRolls = new Set(
     existing.map((s) => s.roll_no).filter((r): r is number => r !== null && r !== undefined),
   );
@@ -261,7 +272,11 @@ function flagDuplicates(rows: ParsedRow[], existing: ExistingStudent[]): ParsedR
  * plain name-only list) — the caller should then fall back to the
  * plain-text parser.
  */
-export function parseTableWords(words: OcrWord[], existing: ExistingStudent[] = []): TableParseResult {
+export function parseTableWords(
+  words: OcrWord[],
+  existing: ExistingStudent[] = [],
+  schoolExisting: ExistingStudent[] = existing,
+): TableParseResult {
   const rows = groupWordsIntoRows(words);
   if (rows.length < 2) return { detected: false, columns: [], rows: [] };
   const cols = detectColumns(rows);
@@ -328,7 +343,7 @@ export function parseTableWords(words: OcrWord[], existing: ExistingStudent[] = 
   // assigned before duplicate flagging so a misread serial can never flag
   // a roll collision.
   assignSerialRolls(parsed, existing);
-  return { detected: true, columns: roles, rows: flagDuplicates(parsed, existing) };
+  return { detected: true, columns: roles, rows: flagDuplicates(parsed, existing, schoolExisting) };
 }
 
 function maskOf(normalized: string): string {
@@ -353,7 +368,11 @@ export function tableRowsToText(rows: ParsedRow[]): string {
  * when the text is not in that format (caller falls back to the flat
  * line parser). Duplicate flags are applied against `existing`.
  */
-export function parseTableTextLines(rawText: string, existing: ExistingStudent[] = []): ParsedRow[] | null {
+export function parseTableTextLines(
+  rawText: string,
+  existing: ExistingStudent[] = [],
+  schoolExisting: ExistingStudent[] = existing,
+): ParsedRow[] | null {
   const lines = rawText.split(/\r?\n/).filter((l) => l.trim() !== '');
   if (lines.length === 0) return null;
   // Strict: EVERY non-empty line must be a `name | parent | phone` line,
@@ -386,5 +405,5 @@ export function parseTableTextLines(rawText: string, existing: ExistingStudent[]
   // rolls (continuing after the class's existing max roll), same as a
   // fresh parse, so a re-opened review matches the first one.
   assignSerialRolls(rows, existing);
-  return flagDuplicates(rows, existing);
+  return flagDuplicates(rows, existing, schoolExisting);
 }

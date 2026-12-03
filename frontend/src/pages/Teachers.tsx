@@ -80,8 +80,11 @@ export default function Teachers() {
 
   const remove = async (t: StaffItem) => {
     try {
-      await api(`/staff/${t.id}`, { method: 'DELETE' });
-      push('success', `${t.name} deleted.`);
+      const r = await api(`/staff/${t.id}`, { method: 'DELETE' });
+      // Clerks: deletes go to the approval queue (202, status pending) —
+      // the old toast claimed "deleted" before any approval existed.
+      if ((r as { status?: string })?.status === 'pending') push('success', 'Delete submitted for admin approval — nothing was applied yet.');
+      else push('success', `${t.name} deleted.`);
       load();
     } catch (e) {
       push('error', errText(e));
@@ -263,6 +266,7 @@ export default function Teachers() {
                 <th className="px-4 py-3">CNIC</th>
                 <th className="px-4 py-3">Subjects</th>
                 <th className="px-4 py-3">Joining date</th>
+                <th className="px-4 py-3 text-right">Monthly salary</th>
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
@@ -282,6 +286,7 @@ export default function Teachers() {
                     ) : '—'}
                   </td>
                   <td className="px-4 py-2.5">{t.joining_date ?? '—'}</td>
+                  <td className="px-4 py-2.5 text-right">{t.salary_monthly !== null ? `Rs ${t.salary_monthly.toLocaleString('en-PK')}` : '—'}</td>
                   <td className="px-4 py-2.5 text-right">
                     <div className="flex flex-wrap justify-end gap-2">
                       <Button variant="secondary" onClick={() => { setEditing(t); setShowForm(true); }}>Edit</Button>
@@ -339,9 +344,14 @@ function TeacherForm({
 }) {
   const [name, setName] = useState(initial?.name ?? '');
   const [phone, setPhone] = useState(initial?.phone ?? initial?.phone_masked ?? '');
+  const [email, setEmail] = useState(initial?.email ?? '');
   const [cnic, setCnic] = useState(initial?.cnic ?? initial?.cnic_masked ?? '');
   const [subjects, setSubjects] = useState((initial?.subjects ?? []).join(', '));
   const [joiningDate, setJoiningDate] = useState(initial?.joining_date ?? '');
+  // Salary + email were missing from the Teachers form (Staff & payroll
+  // had them) — a teacher added here had no salary until someone edited
+  // them in the other page (2026-12-03).
+  const [salary, setSalary] = useState(initial?.salary_monthly != null ? String(initial.salary_monthly) : '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -361,13 +371,20 @@ function TeacherForm({
         name: name.trim(),
         role: 'teacher' as const,
         phone: phone.trim() && !isMasked(phone.trim()) ? phone.trim() : undefined,
+        email: email.trim() || undefined,
         cnic: cnic.trim() && !isMasked(cnic.trim()) ? cnic.trim() : undefined,
         subjects: subjectsFromText(subjects),
         joining_date: joiningDate.trim() || undefined,
+        salary_monthly: salary.trim() ? Number(salary.trim()) : null,
       };
-      if (initial) await api(`/staff/${initial.id}`, { method: 'PATCH', body });
-      else await api('/staff', { method: 'POST', body });
-      push('success', initial ? 'Teacher updated.' : 'Teacher added.');
+      let res: unknown;
+      if (initial) res = await api(`/staff/${initial.id}`, { method: 'PATCH', body });
+      else res = await api('/staff', { method: 'POST', body });
+      // Clerks: the save is queued for admin approval (202) — say so
+      // instead of claiming the teacher was added/updated (Staff.tsx
+      // already toasts this way; Teachers.tsx did not).
+      if ((res as { status?: string })?.status === 'pending') push('success', 'Submitted for admin approval — nothing was applied yet.');
+      else push('success', initial ? 'Teacher updated.' : 'Teacher added.');
       onSaved();
     } catch (e) {
       setError(errText(e));
@@ -395,6 +412,15 @@ function TeacherForm({
         <div>
           <label className="mb-1 block text-sm font-medium text-slate-700">Number (optional)</label>
           <input className={inputCls} type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="03XX XXXXXXX" autoComplete="off" />
+        </div>
+        <div>
+          <label className="mb-1 block text-sm font-medium text-slate-700">Email (optional)</label>
+          <input className={inputCls} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="teacher@example.com" autoComplete="off" />
+        </div>
+        <div>
+          <label className="mb-1 block text-sm font-medium text-slate-700">Monthly salary — PKR (optional)</label>
+          <input className={inputCls} type="number" min={0} step={1} value={salary} onChange={(e) => setSalary(e.target.value)} placeholder="60000" autoComplete="off" />
+          <p className="mt-1 text-xs text-slate-500">Used by Staff &amp; payroll for salary slips. Leave blank if not fixed yet.</p>
         </div>
         <div>
           <label className="mb-1 block text-sm font-medium text-slate-700">CNIC (optional)</label>

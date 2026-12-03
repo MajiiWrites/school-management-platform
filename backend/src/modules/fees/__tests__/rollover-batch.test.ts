@@ -7,6 +7,7 @@
 // matches the per-student math (arrears + sibling discount + first-record).
 import { describe, expect, it } from 'vitest';
 import type { Db } from '../../../lib/db';
+import { sha256Hex } from '../../../lib/crypto';
 import { backfillMonthForClass, rolloverMonth } from '../service';
 import { FakeDb, seedDemo } from './fake-db';
 
@@ -46,8 +47,11 @@ describe('rolloverMonth (batched)', () => {
     const fake = new FakeDb();
     seedDemo(fake);
     const db = fake as unknown as Db;
-    // stu-1 and stu-2 share a parent phone -> siblings.
-    (fake.student as any).update({ where: { id: 'stu-2' }, data: { parentPhoneHash: 'hash-enc-parent-1' } });
+    // stu-1 and stu-2 share a parent phone -> siblings. The seed stores
+    // real sha256 hashes of the E.164 numbers, so copy stu-1's hash
+    // (the old placeholder hash no longer exists since the seed stores
+    // real encrypted numbers, 2026-12-03).
+    (fake.student as any).update({ where: { id: 'stu-2' }, data: { parentPhoneHash: sha256Hex('+923001111111') } });
     // 10% sibling discount on the class-5a structure.
     const structs = (fake.feeStructure as any).findMany({ where: { schoolId: 'school-demo', classId: 'class-5a' } });
     (fake.feeStructure as any).update({ where: { id: structs[0].id }, data: { siblingDiscountPct: 10 } });

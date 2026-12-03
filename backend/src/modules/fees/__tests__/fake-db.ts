@@ -5,6 +5,7 @@
 // contains, startsWith, OR, nested compound keys). It is NOT a Prisma
 // replacement — the service is verified against the real generated client
 // types via tsc (see jobs/README.md), and QA adds end-to-end tests.
+import { encryptPhone, sha256Hex } from '../../../lib/crypto';
 
 type Row = Record<string, any>;
 
@@ -253,6 +254,10 @@ export function seedDemo(db: FakeDb): {
   });
 
   const students: Row[] = [];
+  // Parent numbers are REAL AES-256-GCM ciphertexts (encryptPhone) with
+  // matching hashes — placeholder strings like 'enc-parent-1' can never
+  // decrypt, so any code path that validates numbers (fee-reminder job,
+  // D-10) would wrongly skip every student in tests using this seed.
   const mk = (id: string, classId: string, rollNo: number, name: string, phone: string | null, optOut = false, status = 'active') =>
     students.push(
       db.student.create({
@@ -263,19 +268,19 @@ export function seedDemo(db: FakeDb): {
           rollNo,
           name,
           parentName: `Parent of ${name}`,
-          parentPhoneEnc: phone,
-          parentPhoneHash: phone ? `hash-${phone}` : null,
+          parentPhoneEnc: phone ? encryptPhone(phone) : null,
+          parentPhoneHash: phone ? sha256Hex(phone) : null,
           parentOptOut: optOut,
           status,
         },
       }),
     );
-  mk('stu-1', classA.id, 1, 'Ahmed Raza', 'enc-parent-1');
-  mk('stu-2', classA.id, 2, 'Sara Khan', 'enc-parent-2');
+  mk('stu-1', classA.id, 1, 'Ahmed Raza', '+923001111111');
+  mk('stu-2', classA.id, 2, 'Sara Khan', '+923002222222');
   mk('stu-3', classA.id, 3, 'Usman Ali', null); // no phone
-  mk('stu-4', classB.id, 1, 'Hina Malik', 'enc-parent-4', true); // opted out
-  mk('stu-5', classB.id, 2, 'Zainab Noor', 'enc-parent-5');
-  mk('stu-6', classC.id, 1, 'Ali Hassan', 'enc-parent-6', false, 'left'); // inactive
+  mk('stu-4', classB.id, 1, 'Hina Malik', '+923003333333', true); // opted out
+  mk('stu-5', classB.id, 2, 'Zainab Noor', '+923004444444');
+  mk('stu-6', classC.id, 1, 'Ali Hassan', '+923005555555', false, 'left'); // inactive
 
   for (const c of [classA, classB, classC]) {
     db.feeStructure.create({

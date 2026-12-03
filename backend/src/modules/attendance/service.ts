@@ -1,7 +1,7 @@
 import { ApiError } from '../../lib/errors';
 import { isNonSchoolDay, todayInTz, isValidDateString, dateOnly } from '../../lib/dates';
 import { writeAudit } from '../../lib/audit';
-import { sha256Hex } from '../../lib/crypto';
+import { sha256Hex, decryptPhone, normalizePhone } from '../../lib/crypto';
 import { timingSafeEqual } from 'node:crypto';
 import { writeChangeLogs } from '../hardening/helpers';
 import { resolveLinkToken } from '../classes/service';
@@ -404,9 +404,57 @@ export async function editAttendance(
       withoutNumber.push({ id: s.id, name: s.name });
       continue;
     }
+    // D-3 (2026-12-03): validate the stored number like the submit path
+    // does — the old code copied undecryptable ciphertext straight into
+    // the queue row and counted it as drafted. An invalid number joins
+    // `withoutNumber` instead (same meaning as the submit path).
+    let e164: string | null = null;
+    try {
+      e164 = normalizePhone(decryptPhone(s.parentPhoneEnc));
+    } catch {
+      e164 = null;
+    }
+    if (!e164) {
+      withoutNumber.push({ id: s.id, name: s.name });
+      continue;
+    }
     const dedupeKey = `absent:${s.id}:${date}`;
+    // All 8 template variables, matching the canonical builder — the
+    // old code rendered only 5, so {father_name}/{section} survived
+    // literally into sent text on this path.
+    const body = renderTemplate(bodyTemplate, {
+      student_name: s.name,
+      father_name: s.fatherName ?? '',
+      class: displayName,
+      section: cls.section ?? '',
+      date,
+      month: date.slice(0, 7),
+      amount: '',
+      school_name: school.name,
+    });
     const already = await db.messageQueue.findFirst({ where: { schoolId: schoolId, dedupeKey: dedupeKey } });
-    if (already) continue;
+    if (already) {
+      // D-4: a CANCELLED draft must not block re-drafting — reopen it
+      // with the fresh body (the dedupe key is unique, so it cannot be
+      // re-created). Live rows still skip.
+      if (already.status === 'cancelled') {
+        await db.messageQueue.update({
+          where: { id: already.id },
+          data: {
+            status: 'queued',
+            body,
+            parentPhoneEnc: s.parentPhoneEnc,
+            scheduledFor: new Date(),
+            attempts: 0,
+            error: null,
+            approvedBy: null,
+            approvedAt: null,
+          },
+        });
+        drafted += 1;
+      }
+      continue;
+    }
     await db.messageQueue.create({
       data: {
         schoolId: schoolId,
@@ -414,7 +462,7 @@ export async function editAttendance(
         studentId: s.id,
         classId: day.classId,
         parentPhoneEnc: s.parentPhoneEnc,
-        body: renderTemplate(bodyTemplate, { student_name: s.name, class: displayName, date, month: date.slice(0, 7), amount: '', school_name: school.name }),
+        body,
         status: 'queued',
         attempts: 0,
         dedupeKey: dedupeKey,
@@ -424,6 +472,21 @@ export async function editAttendance(
       },
     });
     drafted += 1;
+  }
+
+  // Newly drafted messages need approval — notify like the submit path
+  // does (the old edit path created drafts silently).
+  if (drafted > 0) {
+    await db.notification.create({
+      data: {
+        schoolId: schoolId,
+        type: 'absent_approval',
+        title: `Absent messages need approval: ${drafted} in Class ${displayName}`,
+        body: `${drafted} absent message(s) were drafted by an attendance edit in Class ${displayName} on ${date} and are ready for your approval.${withoutNumber.length > 0 ? ` ${withoutNumber.length} absent student(s) have no valid parent number: ${withoutNumber.map((s) => s.name).join(', ')}.` : ''}`,
+        relatedType: 'attendance_day',
+        relatedId: day.id,
+      },
+    });
   }
 
   await writeAudit(db, { schoolId, actorId: adminId, actorType: 'user', action: 'attendance.edit', entity: 'attendance_day', entityId: day.id, details: { class_id: day.classId, date, ...counts } });
