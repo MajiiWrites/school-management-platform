@@ -275,9 +275,12 @@ export function assessVisionRead(
 export const VISION_API_KEY_ENV = 'GEMINI_API_KEY';
 /** Environment variable overriding the vision model id. */
 export const VISION_MODEL_ENV = 'GEMINI_VISION_MODEL';
-/** Default vision model. Verify against the provider's model list if
- * the smoke test 404s — change GEMINI_VISION_MODEL, no code change. */
-export const VISION_DEFAULT_MODEL = 'gemini-3.5-flash';
+/** Default vision model: Flash-Lite (chosen 2026-12-03 after the
+ * Flash default returned HTTP 503 "high demand" on the free tier;
+ * Lite carries higher free-tier limits per third-party tables,
+ * unverified). Verify against the provider's model list if the
+ * smoke test 404s — change GEMINI_VISION_MODEL, no code change. */
+export const VISION_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 
 const VISION_REQUEST_TIMEOUT_MS = 60_000;
 const VISION_MAX_ATTEMPTS = 3;
