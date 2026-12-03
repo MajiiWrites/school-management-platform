@@ -8,9 +8,10 @@ import type { HomeworkItem, ClassItem, PageResult } from '../lib/types';
 import { displayClass } from '../lib/utils';
 import { Badge, Button, EmptyState, ErrorBanner, Field, inputCls, Modal, Spinner, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
+import Tooltip from '../components/Tooltip';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or save homework. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load or save homework.';
 }
 
 /** True when the API answered with a clerk 202 (queued for admin approval). */
@@ -39,7 +40,7 @@ export default function HomeworkPage() {
         setItems(d.items);
         setError('');
       })
-      .catch(() => setError('Could not load homework.'))
+      .catch(() => setError('Couldn’t load homework.'))
       .finally(() => setLoading(false));
   }, [classFilter]);
 
@@ -88,8 +89,8 @@ export default function HomeworkPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Homework diary</h1>
           <p className="text-sm text-slate-500">
-            Homework per class — parents see it in the parent portal. "Notify parents" queues SMS drafts for approval;
-            nothing is sent automatically.
+            Homework per class.
+            <Tooltip text="Parents see homework in the parent portal. “Notify parents” queues SMS drafts for approval; nothing is sent automatically." />
           </p>
         </div>
         <Button onClick={() => setShowForm(true)}>Add homework</Button>

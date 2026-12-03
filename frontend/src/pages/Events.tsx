@@ -9,7 +9,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import { useLanguage } from '../lib/i18n';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or save events. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load or save events.';
 }
 
 interface CalendarDay {
@@ -59,7 +59,7 @@ export default function EventsPage() {
         setEvents(e.items);
         setError('');
       })
-      .catch(() => setError('Could not load the calendar.'))
+      .catch(() => setError('Couldn’t load the calendar.'))
       .finally(() => setLoading(false));
   }, [month]);
 

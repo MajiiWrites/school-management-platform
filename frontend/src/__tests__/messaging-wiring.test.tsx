@@ -110,7 +110,7 @@ describe('StudentsPanel parent email (Messaging Center wiring)', () => {
     // app's stricter rule — a one-letter TLD is not a real address.
     fireEvent.change(screen.getByPlaceholderText('father@example.com'), { target: { value: 'a@b.c' } });
     fireEvent.click(screen.getByText('Save student'));
-    await waitFor(() => expect(screen.getByText(/Parent email looks invalid/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Invalid email.')).toBeTruthy());
     expect(apiMock).not.toHaveBeenCalledWith(
       '/classes/class-1/students',
       expect.objectContaining({ method: 'POST' }),

@@ -65,7 +65,7 @@ export default function PortalInbox({ token }: { token: string }) {
           }).catch(() => undefined);
         }
       } catch {
-        if (!cancelled) setError('Could not load messages. Check your connection and try again.');
+        if (!cancelled) setError('Couldn’t load messages. Check your connection and try again.');
       } finally {
         if (!cancelled) setLoading(false);
       }

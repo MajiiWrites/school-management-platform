@@ -14,6 +14,7 @@
 import { useState } from 'react';
 import { api, ApiClientError } from '../lib/api';
 import { Badge, Button, Card, useToast } from './ui';
+import Tooltip from './Tooltip';
 
 export interface SmsLinkItem {
   queue_id: string;
@@ -39,7 +40,7 @@ export default function SmsSendPanel({
       await api(`/messages/queue/${link.queue_id}/sms-opened`, { method: 'POST' });
       setOpened((prev) => new Set(prev).add(link.queue_id));
     } catch (e) {
-      const msg = e instanceof ApiClientError ? e.message : 'Could not record that the link was opened.';
+      const msg = e instanceof ApiClientError ? e.message : 'Couldn’t record that the link was opened.';
       setError(msg);
       push('error', msg);
     }
@@ -51,9 +52,8 @@ export default function SmsSendPanel({
         <div>
           <h2 className="text-base font-semibold text-slate-900">Send via SMS app ({links.length})</h2>
           <p className="text-sm text-slate-600">
-            Tap each link — your phone&apos;s Messages app opens with the number and message ready; tap send
-            there and it goes from your SIM. The site records “opened in Messages”, not delivered: it
-            cannot confirm the send inside the Messages app.
+            Opens your Messages app. “Opened” ≠ delivered.
+            <Tooltip text="Tap each link — your phone's Messages app opens with the number and message ready; tap send there and it goes from your SIM. The site records “opened in Messages”, not delivered: it cannot confirm the send inside the Messages app." />
           </p>
         </div>
         {onClose && (

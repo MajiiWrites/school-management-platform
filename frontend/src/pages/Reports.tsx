@@ -5,7 +5,7 @@ import { displayClass, fmtPKR, todayISO } from '../lib/utils';
 import { Button, Card, EmptyState, ErrorBanner, Pager, Spinner, Tabs, inputCls, useToast } from '../components/ui';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or download this report. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load or download this report.';
 }
 
 interface AttendanceRow {
@@ -148,7 +148,7 @@ export default function ReportsPage() {
           setGeneric(null);
           setRows([]);
           setFeeReport(null);
-          setError('Could not load the report.');
+          setError('Couldn’t load the report.');
         })
         .finally(() => setLoading(false));
       return;
@@ -174,7 +174,7 @@ export default function ReportsPage() {
         .catch(() => {
           setFeeReport(null);
           setRows([]);
-          setError('Could not load the fee report.');
+          setError('Couldn’t load the fee report.');
         })
         .finally(() => setLoading(false));
       return;
@@ -214,7 +214,7 @@ export default function ReportsPage() {
       .catch(() => {
         setRows([]);
         setFeeReport(null);
-        setError('Could not load the report.');
+        setError('Couldn’t load the report.');
       })
       .finally(() => setLoading(false));
   }, [tab, classId, date, month, msgPage]);

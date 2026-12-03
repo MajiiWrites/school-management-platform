@@ -9,10 +9,10 @@ import { api, ApiClientError } from '../lib/api';
 import type { StaffItem } from '../lib/types';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Modal, Pager, Spinner, inputCls, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
-import { Link } from 'react-router-dom';
+import Tooltip from '../components/Tooltip';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load teachers. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : "Couldn’t load teachers.";
 }
 
 function subjectsFromText(text: string): string[] {
@@ -157,9 +157,8 @@ export default function Teachers() {
         <div>
           <h1 className="text-xl font-bold text-slate-900">Teachers</h1>
           <p className="text-sm text-slate-500">
-            Add teachers once here — then pick them from a dropdown when setting a class, instead of typing the
-            teacher&apos;s name again. Teachers also appear in{' '}
-            <Link className="font-medium text-brand-700 hover:underline" to="/staff">Staff &amp; payroll</Link>.
+            Add teachers once, then pick them when setting a class.
+            <Tooltip text="Teachers added here appear in a dropdown when setting a class, instead of typing the teacher's name again. Teachers also appear in Staff & payroll." />
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -188,8 +187,8 @@ export default function Teachers() {
         <Card className="p-5">
           <h2 className="text-base font-semibold text-slate-900">Review the photo — {photoRows.length} row(s) read</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Check every row and fix anything the photo reading got wrong. Only rows with a name are added. Nothing
-            is saved until you tap “Add teachers”.
+            Check every row.
+            <Tooltip text="Fix anything the photo reading got wrong. Only rows with a name are added. Nothing is saved until you tap “Add teachers”." />
           </p>
           {photoRows.length === 0 ? (
             <p className="mt-3 text-sm text-slate-600">No rows to review.</p>
@@ -362,7 +361,7 @@ function TeacherForm({
   const doSave = async () => {
     setConfirming(false);
     if (!validCnic(cnic)) {
-      setError('CNIC must be 13 digits, e.g. 35202-1234567-1. Leave it blank if you do not have it.');
+      setError('CNIC: 13 digits.');
       return;
     }
     setBusy(true);
@@ -418,9 +417,10 @@ function TeacherForm({
           <input className={inputCls} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="teacher@example.com" autoComplete="off" />
         </div>
         <div>
-          <label className="mb-1 block text-sm font-medium text-slate-700">Monthly salary — PKR (optional)</label>
+          <label className="mb-1 block text-sm font-medium text-slate-700">Monthly salary — PKR (optional)
+            <Tooltip text="Used by Staff & payroll for salary slips. Leave blank if not fixed yet." />
+          </label>
           <input className={inputCls} type="number" min={0} step={1} value={salary} onChange={(e) => setSalary(e.target.value)} placeholder="60000" autoComplete="off" />
-          <p className="mt-1 text-xs text-slate-500">Used by Staff &amp; payroll for salary slips. Leave blank if not fixed yet.</p>
         </div>
         <div>
           <label className="mb-1 block text-sm font-medium text-slate-700">CNIC (optional)</label>
@@ -428,9 +428,10 @@ function TeacherForm({
           <p className="mt-1 text-xs text-slate-500">13 digits. Masked numbers are left unchanged.</p>
         </div>
         <div>
-          <label className="mb-1 block text-sm font-medium text-slate-700">Special subjects (optional)</label>
+          <label className="mb-1 block text-sm font-medium text-slate-700">Special subjects (optional)
+            <Tooltip text="One teacher can teach more than one subject — list them all, separated by commas." />
+          </label>
           <input className={inputCls} value={subjects} onChange={(e) => setSubjects(e.target.value)} placeholder="Mathematics, Science — separate with commas" autoComplete="off" />
-          <p className="mt-1 text-xs text-slate-500">One teacher can teach more than one subject — list them all, separated by commas.</p>
         </div>
         <div>
           <label className="mb-1 block text-sm font-medium text-slate-700">Joining date (optional)</label>

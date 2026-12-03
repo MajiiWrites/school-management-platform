@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { cx } from '../lib/utils';
+import Tooltip from './Tooltip';
 
 /* ---------- Buttons ---------- */
 
@@ -109,14 +110,21 @@ export function Field({
   label,
   children,
   hint,
+  tooltip,
 }: {
   label: string;
   children: ReactNode;
   hint?: string;
+  /** Long help for this field (global UI rule): shown behind a small
+   * "?" next to the label instead of an always-visible paragraph. */
+  tooltip?: string;
 }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-sm font-medium text-slate-700">{label}</span>
+      <span className="mb-1 block text-sm font-medium text-slate-700">
+        {label}
+        {tooltip ? <Tooltip text={tooltip} /> : null}
+      </span>
       {children}
       {hint ? <span className="mt-1 block text-xs text-slate-500">{hint}</span> : null}
     </label>

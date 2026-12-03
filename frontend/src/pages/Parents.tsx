@@ -4,10 +4,11 @@ import type { PageResult, ParentTokenInfo, Student } from '../lib/types';
 import { normalizePkPhone } from '../lib/utils';
 import { Badge, Button, EmptyState, ErrorBanner, Field, inputCls, Modal, Pager, Spinner, Tabs, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
+import Tooltip from '../components/Tooltip';
 import type { FormEvent } from 'react';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load parent records. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load parent records.';
 }
 
 interface ParentImportPreviewItem {
@@ -91,7 +92,7 @@ export default function ParentsPage() {
         setPages(d.pages);
         setError('');
       })
-      .catch(() => setError('Could not load parent numbers.'))
+      .catch(() => setError('Couldn’t load parent numbers.'))
       .finally(() => setLoading(false));
   }, [flag, page]);
 
@@ -111,8 +112,8 @@ export default function ParentsPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Parents & phone numbers</h1>
           <p className="text-sm text-slate-500">
-            Absent alerts and fee reminders can only reach parents with a valid number. Fix the flagged students below —
-            numbers are stored encrypted and shown masked everywhere else.
+            Fix the flagged students below.
+            <Tooltip text="Absent alerts and fee reminders can only reach parents with a valid number. Numbers are stored encrypted and shown masked everywhere else." />
           </p>
         </div>
         <div>
@@ -302,7 +303,7 @@ function ParentFixModal({
     e.preventDefault();
     setError('');
     if (phone.trim() && !normalizePkPhone(phone.trim())) {
-      setError('That number is not a valid Pakistani mobile (e.g. 03001234567).');
+      setError('Invalid Pakistani mobile.');
       return;
     }
     setConfirming(true);
@@ -417,7 +418,7 @@ function ParentLinkModal({
       await navigator.clipboard.writeText(info.url);
       onToast('success', 'Parent link copied.');
     } catch {
-      onToast('error', 'Could not copy — copy the link text manually.');
+      onToast('error', 'Couldn’t copy — copy the link text manually.');
     }
   };
 
@@ -485,9 +486,9 @@ function ParentLinkModal({
       ) : info?.exists && info.url ? (
         <div className="space-y-4">
           <p className="text-sm text-slate-600">
-            Anyone with this link can view {student.name}'s attendance, results, fees, timetable, announcements,
-            homework and messages — read-only, no login. It expires{' '}
+            Read-only link. Expires{' '}
             {info.expires_at ? new Date(info.expires_at).toLocaleDateString() : 'in one year'}.
+            <Tooltip text={`Anyone with this link can view ${student.name}'s attendance, results, fees, timetable, announcements, homework and messages — read-only, no login.`} />
           </p>
           <p className="break-all rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-700">
             {info.url}
@@ -514,8 +515,8 @@ function ParentLinkModal({
       ) : (
         <div className="space-y-4">
           <p className="text-sm text-slate-600">
-            No parent link exists for {student.name} yet. Creating one gives the parent a read-only link to attendance,
-            results, fees, timetable, announcements, homework and messages.
+            No parent link exists for {student.name} yet.
+            <Tooltip text="Creating one gives the parent a read-only link to attendance, results, fees, timetable, announcements, homework and messages." />
           </p>
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={onClose}>Cancel</Button>

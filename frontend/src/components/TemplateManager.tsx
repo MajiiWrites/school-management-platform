@@ -13,7 +13,7 @@ import Tooltip from './Tooltip'; // P8-TOUR: plain-word tooltip on "recycle bin"
 import ConfirmDialog from '../components/ConfirmDialog';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or save message templates. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load or save message templates.';
 }
 
 const TYPE_LABEL: Record<CustomMessageType, string> = {
@@ -132,10 +132,8 @@ export default function TemplateManager({
         Variables: {MESSAGE_VARIABLES.map((v) => `{${v}}`).join(' ')}
       </p>
       <p className="text-sm text-slate-500">
-        Nothing is locked — seeded defaults can be edited, renamed, duplicated or deleted just like your own templates.
-        Deleted templates are kept in the recycle bin
-        <Tooltip text="The recycle bin keeps deleted items for 30 days. A deleted template's saved copy can be brought back during that time; after 30 days it is gone for good." />
-        {' '}for 30 days.
+        Nothing is locked.
+        <Tooltip text="Seeded defaults can be edited, renamed, duplicated or deleted just like your own templates. Deleted templates are kept in the recycle bin for 30 days." />
       </p>
 
       {showCreate && (

@@ -24,7 +24,7 @@ import Tooltip from './Tooltip'; // P8-TOUR: plain-word tooltip on "scheduled me
 import ConfirmDialog from '../components/ConfirmDialog';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or save messages. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load or save messages.';
 }
 
 function draftStatusBadge(status: MessageDraftRow['status']) {
@@ -106,7 +106,7 @@ export default function CustomMessages() {
         setDraftPages(d.pages ?? 1);
         setError('');
       })
-      .catch(() => setError('Could not load custom messages.'))
+      .catch(() => setError('Couldn’t load custom messages.'))
       .finally(() => setLoading(false));
   }, [draftPage]);
 
@@ -120,7 +120,7 @@ export default function CustomMessages() {
     setStudentsLoading(true);
     api<{ items: Student[] }>(`/classes/${cid}/students?limit=200`)
       .then((r) => setStudents(r.items ?? []))
-      .catch(() => push('error', 'Could not load students for this class.'))
+      .catch(() => push('error', 'Couldn’t load students for this class.'))
       .finally(() => setStudentsLoading(false));
   }, [push]);
 
@@ -355,7 +355,7 @@ export default function CustomMessages() {
           {editingId ? 'Edit draft' : 'Write a message'}
         </h2>
         <p className="text-sm text-slate-500">
-          Write your own message — no template needed. Nothing sends until an admin approves it.
+          Write your own message — no template needed. Needs admin approval.
         </p>
 
         <form autoComplete="off" onSubmit={(e) => { e.preventDefault(); saveDraft(); }}>
@@ -460,7 +460,7 @@ export default function CustomMessages() {
 
           <label className="mt-3 block text-xs font-medium text-slate-600">
             Schedule for later (optional)
-            <Tooltip text="A scheduled message is sent at the date and time you pick — but only after an admin approves it. An unapproved scheduled message never sends." />
+            <Tooltip text="A scheduled message is sent at the date and time you pick — but only after an admin approves it." />
           </label>
           <input
             type="datetime-local"
@@ -469,9 +469,6 @@ export default function CustomMessages() {
             onChange={(e) => setScheduledFor(e.target.value)}
             autoComplete="off"
           />
-          <p className="mt-1 text-xs text-slate-500">
-            Scheduled drafts still need approval first — an unapproved scheduled draft never sends.
-          </p>
 
           <div className="mt-4 flex flex-wrap gap-2">
             <Button disabled={saving || !body.trim()} onClick={() => void saveDraft()}>

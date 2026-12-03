@@ -9,11 +9,12 @@ import { api, ApiClientError } from '../lib/api';
 import type { ClassItem, PageResult } from '../lib/types';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
+import Tooltip from '../components/Tooltip';
 import { useLanguage } from '../lib/i18n';
 import { displayClass, fmtDateTz } from '../lib/utils';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or save announcements. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load or save announcements.';
 }
 
 interface Announcement {
@@ -57,7 +58,7 @@ export default function AnnouncementsPage() {
         setClasses(c.items);
         setError('');
       })
-      .catch(() => setError('Could not load announcements.'))
+      .catch(() => setError('Couldn’t load announcements.'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -156,7 +157,9 @@ export default function AnnouncementsPage() {
     <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">{title('announcements')}</h1>
-        <p className="text-sm text-slate-500">Notices for parents and students. Approving posts the notice; an approved notice marked for SMS can then be texted to parents.</p>
+        <p className="text-sm text-slate-500">Notices for parents and students.
+          <Tooltip text="Approving posts the notice; an approved notice marked for SMS can then be texted to parents." />
+        </p>
       </div>
 
       {error && <ErrorBanner message={error} onRetry={load} />}

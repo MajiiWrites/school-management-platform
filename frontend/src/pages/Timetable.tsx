@@ -9,9 +9,10 @@ import { displayClass } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner, Tabs, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 import ImageZoom from '../components/ImageZoom';
+import Tooltip from '../components/Tooltip';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or save the timetable. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load or save the timetable.';
 }
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -191,7 +192,7 @@ export default function TimetablePage() {
         setTeachers(tt.items);
         setError('');
       })
-      .catch(() => setError('Could not load timetable.'))
+      .catch(() => setError('Couldn’t load timetable.'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -351,10 +352,8 @@ export default function TimetablePage() {
       <Card className="p-5">
         <h2 className="text-base font-semibold">Upload timetable photo</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Take a photo of the timetable sheet — we read the days, periods, times, subjects and teachers. You review
-          everything next to the photo before anything is saved. Nothing is guessed: unreadable cells are flagged,
-          teachers/classes that do not match are listed for you to pick, and no new teacher or class is ever created
-          from a photo.
+          Take a photo of the timetable sheet — you review everything before anything is saved.
+          <Tooltip text="We read the days, periods, times, subjects and teachers. Nothing is guessed: unreadable cells are flagged, teachers/classes that do not match are listed for you to pick, and no new teacher or class is ever created from a photo." />
         </p>
         <div className="mt-3 flex flex-wrap items-end gap-2">
           <Field label="This sheet is for class (optional)">
@@ -395,9 +394,6 @@ export default function TimetablePage() {
             }}
           />
         </div>
-        <p className="mt-2 text-xs text-slate-500">
-          On phones, “Take a Photo” opens the camera directly; on a computer it opens the file picker — both go through the same check.
-        </p>
         {photoUploading && <Spinner label="Reading the timetable — this can take a few seconds…" />}
         {photoError && <ErrorBanner message={photoError} />}
       </Card>
@@ -406,9 +402,8 @@ export default function TimetablePage() {
         <Card className="p-5">
           <h2 className="text-base font-semibold">Review the photo timetable</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Check every row against the photo. Rows with a red or amber flag need your attention — a row with a missing
-            time/subject or a double-booking cannot be saved until you fix it. Unmatched teachers/classes: pick the
-            right one from the list (nothing is created from the photo).
+            Check every row against the photo.
+            <Tooltip text="Rows with a red or amber flag need your attention — a row with a missing time/subject or a double-booking cannot be saved until you fix it. Unmatched teachers/classes: pick the right one from the list (nothing is created from the photo)." />
           </p>
           {photo.warnings.length > 0 && (
             <div className="mt-2 space-y-2">

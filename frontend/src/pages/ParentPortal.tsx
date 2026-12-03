@@ -35,7 +35,7 @@ export default function ParentPortalPage() {
       setError(
         e instanceof ApiClientError && e.status === 404
           ? 'This parent link is invalid, revoked or expired. Please ask the school admin for a new link.'
-          : 'Could not open this link. Check your connection and try again.',
+          : 'Couldn’t open this link. Check your connection and try again.',
       );
     } finally {
       setLoading(false);

@@ -7,9 +7,10 @@ import type { AcademicSession, ClassItem, PageResult, PromotionBatch, PromotionI
 import { displayClass, fmtDate, todayISO } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Modal, Spinner, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
+import Tooltip from '../components/Tooltip';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load sessions or promotions. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load sessions or promotions.';
 }
 
 function queuedToast(push: (tone: 'success' | 'error', message: string) => void, result: unknown, doneMsg: string): void {
@@ -61,7 +62,7 @@ export default function SessionsPage() {
         setClasses(cc.items);
         setError('');
       })
-      .catch(() => setError('Could not load sessions.'))
+      .catch(() => setError('Couldn’t load sessions.'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -326,8 +327,8 @@ export default function SessionsPage() {
       <Card className="p-5">
         <h2 className="text-base font-semibold">Promote students</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Pick a class, tick the students to move (unticked students are held back), then preview — nothing moves until you confirm the preview.
-          Left, struck-off and graduated students can never be promoted. For the highest class, choose Graduate instead of a target class.
+          Pick a class, tick the students to move, then preview.
+          <Tooltip text="Unticked students are held back. Nothing moves until you confirm the preview. Left, struck-off and graduated students can never be promoted. For the highest class, choose Graduate instead of a target class." />
         </p>
         <div className="mt-4 grid gap-3 sm:grid-cols-4">
           <Field label="Session">
@@ -406,7 +407,9 @@ export default function SessionsPage() {
         {preview && (
           <div className="mt-4 rounded-lg border border-slate-200 p-4">
             <h3 className="text-sm font-semibold">Preview — {preview.ready} ready, {preview.skipped} skipped</h3>
-            <p className="mt-1 text-xs text-slate-500">Check every row: roll numbers are assigned after the highest roll already in the target class, so nothing collides. Confirm applies exactly this.</p>
+            <p className="mt-1 text-xs text-slate-500">Check every row.
+              <Tooltip text="Roll numbers are assigned after the highest roll already in the target class, so nothing collides. Confirm applies exactly this." />
+            </p>
             <ul className="mt-3 divide-y divide-slate-100 text-sm">
               {preview.rows.map((r) => (
                 <li key={r.student_id} className="py-2">
@@ -429,7 +432,9 @@ export default function SessionsPage() {
       {promoteSessionId && batches.length > 0 && (
         <Card className="p-5">
           <h2 className="text-base font-semibold">Promotion batches</h2>
-          <p className="mt-1 text-sm text-slate-500">Each confirmed promotion is one batch. Undo moves every student in the batch back to their old class and roll number.</p>
+          <p className="mt-1 text-sm text-slate-500">Each confirmed promotion is one batch.
+            <Tooltip text="Undo moves every student in the batch back to their old class and roll number." />
+          </p>
           <ul className="mt-3 divide-y divide-slate-100 text-sm">
             {batches.map((b) => (
               <li key={b.batch_id} className="flex flex-wrap items-center gap-2 py-2">

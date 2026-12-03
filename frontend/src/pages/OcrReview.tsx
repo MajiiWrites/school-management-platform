@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api, API_BASE, getAccessToken } from '../lib/api';
-import type { OcrRow, OcrUpload } from '../lib/types';
+import type { OcrRow, OcrUpload, Student } from '../lib/types';
+import { compressPhoto, PHOTO_ACCEPT } from '../lib/photo';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Spinner, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 import ImageZoom from '../components/ImageZoom';
+import Tooltip from '../components/Tooltip';
 
 function errText(e: unknown): string {
   // Plain Errors carry the real user-facing message (e.g. 'Reading failed
   // on the server — try a clearer photo'); returning a generic string here
   // hid the cause behind a generic fallback (2026-11-07 regression).
-  return e instanceof Error ? e.message : 'Could not read this result. Please try again with a clearer photo.';
+  return e instanceof Error ? e.message : 'Couldn’t read this result. Please try again with a clearer photo.';
 }
 
 /** Human-readable reason for a "Duplicate?" flag, so the badge explains
@@ -47,6 +49,12 @@ export default function OcrReviewPage() {
   }, []);
   const galleryRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
+  // Per-row student photos (2026-12-04, item 6): one shared pair of
+  // inputs; photoRowRef remembers which row the pick belongs to.
+  const rowGalleryRef = useRef<HTMLInputElement>(null);
+  const rowCameraRef = useRef<HTMLInputElement>(null);
+  const photoRowRef = useRef<number | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
   const { push, view } = useToast();
 
   // Revoke the object URL when the image changes / the page unmounts.
@@ -155,6 +163,81 @@ export default function OcrReviewPage() {
     return [...rs, { name: '', roll_no: nextRoll, duplicate: false }];
   });
 
+  // --- Per-row photos (2026-12-04, item 6, optional) --------------------
+  const attachRowPhoto = async (file: File | undefined) => {
+    const i = photoRowRef.current;
+    if (!file || i === null) return;
+    setPhotoBusy(true);
+    try {
+      const dataUrl = await compressPhoto(file);
+      updateRow(i, { photo_url: dataUrl });
+    } catch (e) {
+      push('error', e instanceof Error ? e.message : 'Couldn’t use this photo.');
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  /** Match a confirmed row to its new student record: rolls are unique
+   * per class, so roll + name is exact; name + phone tail is the
+   * fallback for rows without a roll. */
+  const matchStudentId = (r: OcrRow, students: Student[]): string | null => {
+    const nameNorm = r.name.trim().toLowerCase();
+    const tail = (p?: string | null) => (p ?? '').replace(/\D/g, '').slice(-10);
+    if (r.roll_no != null) {
+      const byRoll = students.find((s) => s.roll_no === r.roll_no && s.name.trim().toLowerCase() === nameNorm);
+      if (byRoll) return byRoll.id;
+    }
+    const phoneTail = tail(r.parent_phone);
+    if (phoneTail) {
+      const byPhone = students.find(
+        (s) => s.name.trim().toLowerCase() === nameNorm && tail(s.parent_phone) === phoneTail,
+      );
+      if (byPhone) return byPhone.id;
+    }
+    return null;
+  };
+
+  /** Second phase of the photo flow: after the rows are confirmed, the
+   * confirm response carries no ids, so refetch the class list, match
+   * each photo row, and PATCH the photo onto its student. A failure
+   * here never un-saves the student — the photo can be added later
+   * from the student profile. For a clerk the PATCH goes through the
+   * normal approval queue like any other student edit. */
+  const saveRowPhotos = async (photoRows: OcrRow[]) => {
+    if (!classId || photoRows.length === 0) return;
+    try {
+      const students: Student[] = [];
+      let page = 1;
+      for (;;) {
+        const res = await api<{ items: Student[]; pages?: number }>(
+          `/classes/${classId}/students?page=${page}&limit=200`,
+        );
+        students.push(...(res.items ?? []));
+        if (page >= (res.pages ?? 1) || page >= 10) break;
+        page += 1;
+      }
+      let failed = 0;
+      for (const r of photoRows) {
+        const id = matchStudentId(r, students);
+        if (!id) {
+          failed += 1;
+          continue;
+        }
+        try {
+          await api(`/students/${id}`, { method: 'PATCH', body: { photo_url: r.photo_url } });
+        } catch {
+          failed += 1;
+        }
+      }
+      if (failed > 0) {
+        push('error', `Photos could not be saved for ${failed} student(s) — add them from the student profile.`);
+      }
+    } catch {
+      push('error', 'Photos could not be saved — add them from the student profile.');
+    }
+  };
+
   // Rows the backend flagged as exact duplicates (same name + parent +
   // number) or roll collisions. Same name alone is NOT counted here.
   const duplicates = rows.filter((r) => r.duplicate).length;
@@ -165,7 +248,7 @@ export default function OcrReviewPage() {
     if (!classId || !upload) return;
     const cleaned = rows.filter((r) => r.name.trim() !== '');
     if (cleaned.length === 0) {
-      push('error', 'No rows to save — add at least one student name.');
+      push('error', 'Add a student name.');
       return;
     }
     setConfirmingSave(true);
@@ -176,9 +259,18 @@ export default function OcrReviewPage() {
     // Rows with no parent number are saved as "-" (the server treats "-"
     // as "no number": never validated, never encrypted, and the student
     // lands in the Parents → Missing number list; SMS skips them).
+    // Only the four confirm fields are sent: the local-only photo_url
+    // must never ride along (it would bloat the request past the
+    // server's 1MB JSON limit with several photos attached).
     const cleaned = rows
       .filter((r) => r.name.trim() !== '')
-      .map((r) => ({ ...r, parent_phone: r.parent_phone?.trim() ? r.parent_phone : '-' }));
+      .map((r) => ({
+        name: r.name,
+        roll_no: r.roll_no ?? null,
+        parent_name: r.parent_name ?? null,
+        parent_phone: r.parent_phone?.trim() ? r.parent_phone : '-',
+      }));
+    const photoRows = rows.filter((r) => r.name.trim() !== '' && r.photo_url);
     setConfirmingSave(false);
     setSaving(true);
     try {
@@ -194,6 +286,7 @@ export default function OcrReviewPage() {
         ? ` Skipped: ${reasons.slice(0, 2).join('; ')}${reasons.length > 2 ? ` (+${reasons.length - 2} more)` : ''}.`
         : '';
       push('success', `Saved ${res.saved} students (${res.skipped_duplicates} row(s) skipped).${reasonNote}`);
+      await saveRowPhotos(photoRows);
       navigate(`/classes/${classId}`);
     } catch (e) {
       push('error', errText(e));
@@ -210,8 +303,8 @@ export default function OcrReviewPage() {
         </button>
         <h1 className="mt-1 text-2xl font-bold text-slate-900">Upload student list (OCR)</h1>
         <p className="text-sm text-slate-500">
-          Take a photo of the handwritten or printed class list. We read the names and parent phone numbers as
-          written on the list — you review and fix everything before anything is saved.
+          Photo of the class list.
+          <Tooltip text="Take a photo of the handwritten or printed class list. Names and parent phone numbers are read as written on the list — you review and fix everything before anything is saved." />
         </p>
       </div>
 
@@ -220,7 +313,8 @@ export default function OcrReviewPage() {
       {upload && upload.gate !== 'unreadable' && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800" role="alert">
           ⚠️ Review before saving — OCR may contain errors. Nothing is saved until you confirm.
-          {missingPhoneCount > 0 && ` ${missingPhoneCount} row(s) have no parent number (shown as —); they will appear under Parents → Missing number, and SMS will skip them.`}
+          {missingPhoneCount > 0 && ` ${missingPhoneCount} row(s) have no parent number.`}
+          <Tooltip text="Rows with no parent number are shown as —. They appear under Parents → Missing number, and SMS skips them." />
         </div>
       )}
 
@@ -239,11 +333,8 @@ export default function OcrReviewPage() {
           <p className="text-4xl">📷</p>
           <p className="mt-2 font-medium text-slate-800">Choose a photo or scan of the student list</p>
           <p className="mt-1 text-sm text-slate-500">
-            Clear, well-lit photos work best. Roll numbers and parent phone numbers are picked up when present.
-            Tables with Student / Parent / Number columns are read column by column.
-            Names are kept exactly as written on the list — nothing is corrected or re-spelled. Serial numbers
-            (Sr#) are removed from names and only set the order of the rows — roll numbers continue after the
-            class&apos;s existing rolls.
+            Clear, well-lit photos work best.
+            <Tooltip text="Roll numbers and parent phone numbers are picked up when present. Tables with Student / Parent / Number columns are read column by column. Names are kept exactly as written on the list — nothing is corrected or re-spelled. Serial numbers (Sr#) are removed from names and only set the order of the rows — roll numbers continue after the class's existing rolls." />
           </p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <Button disabled={uploading} onClick={() => galleryRef.current?.click()}>
@@ -276,9 +367,6 @@ export default function OcrReviewPage() {
               }}
             />
           </div>
-          <p className="mt-3 text-xs text-slate-500">
-            On phones, “Take a Photo” opens the camera directly; on a computer it opens the file picker — both go through the same check.
-          </p>
           {uploading && (
             <div className="mx-auto mt-4 max-w-sm space-y-2 text-left">
               <Spinner
@@ -318,10 +406,7 @@ export default function OcrReviewPage() {
             <Card className="p-6 text-center">
               <p className="text-4xl">📷</p>
               <p className="mt-2 font-medium text-slate-800">Photo could not be read, retake or upload a clearer one</p>
-              <p className="mt-1 text-sm text-slate-500">
-                The photo did not produce any readable student rows, so nothing was filled in. Check the photo
-                below — if the names are visible to you, try a straighter, brighter retake.
-              </p>
+              <p className="mt-1 text-sm text-slate-500">Nothing was filled in — try a straighter, brighter retake.</p>
               {imageUrl ? (
                 <div className="mx-auto mt-4 max-w-md">
                   <ImageZoom src={imageUrl} alt="Original photo of the student list" />
@@ -383,6 +468,8 @@ export default function OcrReviewPage() {
                     <th className="px-3 py-3">Parent name</th>
                     <th className="px-3 py-3">Roll</th>
                     <th className="px-3 py-3">Parent phone</th>
+                    <th className="px-3 py-3">Photo</th>
+                    <th className="px-3 py-3"></th>
                     <th className="px-3 py-3"></th>
                   </tr>
                 </thead>
@@ -430,6 +517,45 @@ export default function OcrReviewPage() {
                           autoComplete="off" />
                       </td>
                       <td className="px-3 py-2">
+                        {r.photo_url ? (
+                          <span className="relative inline-block">
+                            <img src={r.photo_url} alt="" className="h-10 w-10 rounded-full object-cover" />
+                            <button
+                              className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-slate-800 text-[10px] leading-none text-white"
+                              title="Remove photo"
+                              onClick={() => updateRow(i, { photo_url: null })}
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ) : (
+                          <span className="flex gap-1">
+                            <button
+                              className="rounded-full border border-slate-300 px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-50"
+                              title="Take a photo for this student (optional)"
+                              disabled={photoBusy}
+                              onClick={() => {
+                                photoRowRef.current = i;
+                                rowCameraRef.current?.click();
+                              }}
+                            >
+                              📷
+                            </button>
+                            <button
+                              className="rounded-full border border-slate-300 px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-50"
+                              title="Upload a photo for this student (optional)"
+                              disabled={photoBusy}
+                              onClick={() => {
+                                photoRowRef.current = i;
+                                rowGalleryRef.current?.click();
+                              }}
+                            >
+                              🖼
+                            </button>
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2">
                         {r.duplicate && (
                           <span title={duplicateLabel(r.duplicate_reason)}>
                             <Badge tone="amber">Duplicate?</Badge>
@@ -467,6 +593,28 @@ export default function OcrReviewPage() {
           )}
         </>
       )}
+      {/* Hidden inputs for per-row student photos (item 6). */}
+      <input
+        ref={rowCameraRef}
+        type="file"
+        accept={PHOTO_ACCEPT}
+        capture="environment"
+        className="hidden"
+        onChange={(e) => {
+          void attachRowPhoto(e.target.files?.[0]);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={rowGalleryRef}
+        type="file"
+        accept={PHOTO_ACCEPT}
+        className="hidden"
+        onChange={(e) => {
+          void attachRowPhoto(e.target.files?.[0]);
+          e.target.value = '';
+        }}
+      />
       <ConfirmDialog
         open={confirmingSave}
         title="Save these students?"

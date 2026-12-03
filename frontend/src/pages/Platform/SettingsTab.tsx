@@ -7,6 +7,7 @@ import { platformApi, type PlatformSettings } from '../../lib/platform';
 import { fmtDateTime } from '../../lib/utils';
 import { Button, Card, EmptyState, ErrorBanner, Field, Spinner, inputCls, useToast } from '../../components/ui';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import Tooltip from '../../components/Tooltip';
 import { errText } from './shared';
 
 export default function SettingsTab() {
@@ -79,8 +80,8 @@ export default function SettingsTab() {
       <Card className="p-5">
         <h2 className="text-base font-semibold text-slate-900">Maintenance mode</h2>
         <p className="mt-1 text-sm text-slate-500">
-          When maintenance mode is on, every school login is blocked and schools see a maintenance page instead of
-          the portal. Platform admins can still sign in. It stays on until a platform admin switches it off.
+          School logins are blocked while maintenance mode is on.
+          <Tooltip text="When maintenance mode is on, every school login is blocked and schools see a maintenance page instead of the portal. Platform admins can still sign in. It stays on until a platform admin switches it off." />
         </p>
         <div className="mt-3 flex items-center gap-3">
           <Button

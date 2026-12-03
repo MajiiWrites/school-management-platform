@@ -11,7 +11,7 @@ import { displayClass } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner, useToast } from '../components/ui';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load GPA records. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load GPA records.';
 }
 
 export function GpaSummary({ gpa }: { gpa: CollegeGpa }) {

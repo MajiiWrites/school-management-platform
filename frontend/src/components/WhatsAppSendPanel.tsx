@@ -7,6 +7,7 @@
 import { useState } from 'react';
 import { api, ApiClientError } from '../lib/api';
 import { Badge, Button, Card, useToast } from './ui';
+import Tooltip from './Tooltip';
 
 export interface WhatsAppLinkItem {
   queue_id: string;
@@ -33,7 +34,7 @@ export default function WhatsAppSendPanel({
       await api(`/messages/queue/${link.queue_id}/whatsapp-opened`, { method: 'POST' });
       setOpened((prev) => new Set(prev).add(link.queue_id));
     } catch (e) {
-      const msg = e instanceof ApiClientError ? e.message : 'Could not record that the link was opened.';
+      const msg = e instanceof ApiClientError ? e.message : 'Couldn’t record that the link was opened.';
       setError(msg);
       push('error', msg);
     }
@@ -45,8 +46,8 @@ export default function WhatsAppSendPanel({
         <div>
           <h2 className="text-base font-semibold text-slate-900">Send via WhatsApp ({links.length})</h2>
           <p className="text-sm text-slate-600">
-            Tap each link — WhatsApp opens with the message ready; tap send in WhatsApp. The site records
-            “opened in WhatsApp”, not delivered: it cannot confirm the send inside WhatsApp.
+            Opens WhatsApp. “Opened” ≠ delivered.
+            <Tooltip text="Tap each link — WhatsApp opens with the message ready; tap send in WhatsApp. The site records “opened in WhatsApp”, not delivered: it cannot confirm the send inside WhatsApp." />
           </p>
         </div>
         {onClose && (

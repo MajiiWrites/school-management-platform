@@ -11,14 +11,16 @@ import Tooltip from '../components/Tooltip'; // P8-TOUR: plain-word tooltips on 
 import ConfirmDialog from '../components/ConfirmDialog';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or save fee records. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : "Couldn’t load fees.";
 }
 
 /** D3: rows with no_structure === true are NOT paid — their class has no
  * fee structure and no record, so the backend's GENERATED 'paid' status
  * (balance 0 <= 0) is a phantom. Show a neutral badge instead. */
-function statusBadge(s: FeeRow['status'], noStructure?: boolean) {
+function statusBadge(s: FeeRow['status'], noStructure?: boolean, isAdvance?: boolean) {
   if (noStructure) return <Badge tone="slate">No fee structure</Badge>;
+  // Advance-paid (2026-12-04): a future month already paid in full.
+  if (isAdvance) return <Badge tone="blue">Advance paid</Badge>;
   if (s === 'paid') return <Badge tone="green">Paid</Badge>;
   if (s === 'partial') return <Badge tone="amber">Partial</Badge>;
   return <Badge tone="red">Unpaid</Badge>;
@@ -89,7 +91,7 @@ export default function FeesPage() {
         setStructures(Array.isArray(s) ? s : []);
         setClasses(Array.isArray(c?.items) ? c.items : []);
       })
-      .catch(() => setError('Could not load fees.'));
+      .catch(() => setError('Couldn’t load fees.'));
   }, []);
 
   const loadFees = useCallback(() => {
@@ -114,7 +116,7 @@ export default function FeesPage() {
       })
       .catch((e) => {
         if (isAbortError(e)) return; // superseded by a newer keystroke
-        setError('Could not load fees.');
+        setError('Couldn’t load fees.');
         setLoading(false);
       })
       .finally(() => {
@@ -215,6 +217,7 @@ export default function FeesPage() {
           { key: 'structures', label: 'Fee structures' },
           { key: 'report', label: 'Monthly report' },
           { key: 'vouchers', label: 'Vouchers' },
+          { key: 'scholarships', label: 'Scholarships' },
         ]}
         active={tab}
         onChange={setTab}
@@ -282,7 +285,14 @@ export default function FeesPage() {
                           why); the hover title names the reason. */}
                       <td className="px-4 py-2.5" title={f.no_structure ? 'No fee structure' : undefined}>{f.no_structure ? '—' : fmtPKR(f.amount_due ?? 0)}</td>
                       <td className="px-4 py-2.5" title={f.no_structure ? 'No fee structure' : undefined}>{f.no_structure ? '—' : fmtPKR(f.amount_paid ?? 0)}</td>
-                      <td className="px-4 py-2.5">{statusBadge(f.status, f.no_structure)}</td>
+                      <td className="px-4 py-2.5">
+                        {statusBadge(f.status, f.no_structure, f.month > currentMonth() && f.status === 'paid' && !f.no_structure)}
+                        {(f.scholarship_discount ?? 0) > 0 && (
+                          <span className="ml-1">
+                            <Badge tone="blue">Scholarship</Badge>
+                          </span>
+                        )}
+                      </td>
                       <td className="px-4 py-2.5 font-mono text-xs">{f.receipt_no ?? '—'}</td>
                       <td className="px-4 py-2.5 text-right">
                         <button
@@ -389,7 +399,8 @@ export default function FeesPage() {
             <div>
               <h2 className="text-base font-semibold">Monthly fee per class</h2>
               <p className="mt-1 text-sm text-slate-500">
-                New fee records are created from these structures at the start of each month. Paid records are never re-created.
+                Fee records are made from these each month.
+                <Tooltip text="New fee records are created from these structures at the start of each month. Paid records are never re-created." />
               </p>
             </div>
             <Button onClick={() => setEditingStructure('new')}>Add fee structure</Button>
@@ -430,13 +441,13 @@ export default function FeesPage() {
           <p className="mt-2 text-sm text-slate-700">Collected: <strong>{fmtPKR(collected)}</strong></p>
           <p className="text-sm text-slate-700">Pending: <strong>{fmtPKR(Math.max(0, pending))}</strong></p>
           <p className="mt-3 text-sm text-slate-500">
-            Paid students are excluded from the 1st-of-month fee reminders automatically. A full per-class breakdown is available
-            from Reports.
+            Paid students skip the 1st-of-month reminders.
+            <Tooltip text="Paid students are excluded from the 1st-of-month fee reminders automatically. A full per-class breakdown is available from Reports." />
           </p>
           {/* P8-TOUR: arrears, explained in plain words. */}
           <p className="mt-2 text-sm text-slate-500">
             Arrears
-            <Tooltip text="Fee left unpaid from earlier months. It is added to the next month's amount due, so a student who paid only part of last month still owes the rest." />
+            <Tooltip text="Fee left unpaid from earlier months. It is added to the next month's amount due." />
             {' '}from earlier months are included in the pending amount above.
           </p>
         </Card>
@@ -446,9 +457,8 @@ export default function FeesPage() {
         <>
           {/* P8-TOUR: voucher, explained in plain words. */}
           <p className="text-sm text-slate-500">
-            A voucher
-            <Tooltip text="A voucher (challan) is a printed bill for one student for one month. It shows how much is due and the last date to pay. Generate one from a student's row in the Monthly fees tab, then print it and hand it to the parent." />
-            {' '}is a printed bill (challan) for one student — generate it from a student&apos;s row in the Monthly fees tab.
+            Vouchers
+            <Tooltip text="A voucher (challan) is a printed bill for one student for one month. Generate one from a student's row in the Monthly fees tab, then print it and hand it to the parent." />
           </p>
           {voucherLoading && vouchers.length === 0 ? (
             <Spinner label="Loading vouchers…" />
@@ -495,17 +505,23 @@ export default function FeesPage() {
         </>
       )}
 
+      {tab === 'scholarships' && <ScholarshipsTab classes={classes} />}
+
       {paying && (
         <PayModal
           fee={paying}
           month={month}
           onClose={() => setPaying(null)}
-          onDone={async (receiptNo) => {
+          onDone={async ({ receipt_no: receiptNo, payment_group_id: groupId }) => {
             setPaying(null);
             push('success', `Payment recorded — receipt ${receiptNo}.`);
             loadFees();
             try {
-              const r = await api<ReceiptData>(`/fees/receipts/${receiptNo}?format=json`);
+              // Advance payments fetch the grouped receipt (every month
+              // covered); single-month payments fetch the single receipt.
+              const r = groupId
+                ? await api<ReceiptData>(`/fees/advance-receipts/${groupId}?format=json`)
+                : await api<ReceiptData>(`/fees/receipts/${receiptNo}?format=json`);
               setReceipt(r);
             } catch {
               /* receipt view is optional */
@@ -523,10 +539,25 @@ export default function FeesPage() {
               <div className="flex justify-between"><dt className="text-slate-500">Receipt no.</dt><dd className="font-mono">{receipt.receipt_no}</dd></div>
               <div className="flex justify-between"><dt className="text-slate-500">Student</dt><dd className="font-medium">{receipt.student_name}</dd></div>
               <div className="flex justify-between"><dt className="text-slate-500">Class</dt><dd>{receipt.class_name}</dd></div>
-              <div className="flex justify-between"><dt className="text-slate-500">Month</dt><dd>{monthName(receipt.month)}</dd></div>
-              <div className="flex justify-between"><dt className="text-slate-500">Amount due</dt><dd>{fmtPKR(receipt.amount_due)}</dd></div>
-              <div className="flex justify-between"><dt className="text-slate-500">Discount</dt><dd>{fmtPKR(receipt.discount)}</dd></div>
-              <div className="flex justify-between"><dt className="text-slate-500">Amount paid</dt><dd className="font-bold">{fmtPKR(receipt.amount_paid)}</dd></div>
+              {receipt.months?.length ? (
+                <>
+                  <div className="mt-2 border-t border-slate-200 pt-2 font-medium">Months covered</div>
+                  {receipt.months.map((m) => (
+                    <div key={m.month} className="flex justify-between">
+                      <dt className="text-slate-500">{monthName(m.month)}</dt>
+                      <dd>{fmtPKR(m.amount_paid)} · {m.status === 'advance' ? 'Advance paid' : m.status === 'paid' ? 'Paid' : 'Partial'}</dd>
+                    </div>
+                  ))}
+                  <div className="flex justify-between"><dt className="text-slate-500">Total paid</dt><dd className="font-bold">{fmtPKR(receipt.amount_paid)}</dd></div>
+                </>
+              ) : (
+                <>
+                  <div className="flex justify-between"><dt className="text-slate-500">Month</dt><dd>{monthName(receipt.month)}</dd></div>
+                  <div className="flex justify-between"><dt className="text-slate-500">Amount due</dt><dd>{fmtPKR(receipt.amount_due)}</dd></div>
+                  <div className="flex justify-between"><dt className="text-slate-500">Discount</dt><dd>{fmtPKR(receipt.discount)}</dd></div>
+                  <div className="flex justify-between"><dt className="text-slate-500">Amount paid</dt><dd className="font-bold">{fmtPKR(receipt.amount_paid)}</dd></div>
+                </>
+              )}
               <div className="flex justify-between"><dt className="text-slate-500">Payment method</dt><dd>{receipt.payment_method ?? '—'}</dd></div>
               <div className="flex justify-between"><dt className="text-slate-500">Paid at</dt><dd>{receipt.paid_at ?? '—'}</dd></div>
             </dl>
@@ -589,6 +620,9 @@ interface ReceiptData {
   discount: number;
   payment_method?: string | null;
   paid_at?: string | null;
+  /** Advance payment (2026-12-04): every month covered, each with its own status. */
+  months?: { month: string; receipt_no: string; amount_due: number; amount_paid: number; discount: number; balance: number; status: 'paid' | 'partial' | 'advance'; stored_status: string }[];
+  payment_group_id?: string;
 }
 
 function StructureModal({
@@ -626,19 +660,19 @@ function StructureModal({
       return;
     }
     if (!Number.isInteger(amount) || amount <= 0) {
-      setError('Monthly amount must be a whole number greater than 0.');
+      setError('Whole number > 0.');
       return;
     }
     if (!Number.isInteger(admission) || admission < 0) {
-      setError('Admission fee must be a whole number of 0 or more.');
+      setError('Whole number ≥ 0.');
       return;
     }
     if (!Number.isInteger(sibling) || sibling < 0 || sibling > 100) {
-      setError('Sibling discount must be a whole number from 0 to 100.');
+      setError('0–100.');
       return;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)) {
-      setError('Effective-from must be a valid date.');
+      setError('Pick a valid date.');
       return;
     }
     setBusy(true);
@@ -691,10 +725,10 @@ function StructureModal({
           <Field label="Monthly amount (PKR)">
             <input className={inputCls} type="number" min={1} step={1} required value={monthlyAmount} onChange={(e) => setMonthlyAmount(e.target.value)} placeholder="e.g. 2500" autoComplete="off" />
           </Field>
-          <Field label="Admission fee (PKR, one-time)" hint="Added only to a student's first fee record. Enter 0 for none.">
+          <Field label="Admission fee (PKR, one-time)" tooltip="Added only to a student's first fee record. Enter 0 for none.">
             <input className={inputCls} type="number" min={0} step={1} value={admissionFee} onChange={(e) => setAdmissionFee(e.target.value)} autoComplete="off" />
           </Field>
-          <Field label="Sibling discount (%)" hint="Discount for families with two or more children in the school. Enter 0 for none.">
+          <Field label="Sibling discount (%)" tooltip="Discount for families with two or more children in the school. Enter 0 for none.">
             <input className={inputCls} type="number" min={0} max={100} step={1} value={siblingPct} onChange={(e) => setSiblingPct(e.target.value)} autoComplete="off" />
           </Field>
           <Field label="Effective from">
@@ -719,7 +753,7 @@ function PayModal({
   fee: FeeRow;
   month: string;
   onClose: () => void;
-  onDone: (receiptNo: string) => void;
+  onDone: (result: { receipt_no: string; payment_group_id?: string }) => void;
 }) {
   const remaining = fee.amount_due - fee.amount_paid - fee.discount;
   // Blank by design (frontend hardening): no pre-filled amount — the
@@ -730,13 +764,24 @@ function PayModal({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  // Advance payment (2026-12-04): "Pay for N months" — N months from the
+  // viewed month. The amount stays freely editable; picking N only
+  // suggests the total (remaining + (N−1) × this month's fee).
+  const monthlyApprox = Math.max(0, fee.amount_due - (fee.arrears ?? 0));
+  const [monthsCount, setMonthsCount] = useState(1);
+  const pickMonths = (n: number) => {
+    setMonthsCount(n);
+    if (n > 1 && monthlyApprox > 0) {
+      setAmount(String(Math.max(0, remaining) + (n - 1) * monthlyApprox));
+    }
+  };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setError('');
     const paid = Number(amount);
     if (Number.isNaN(paid) || paid <= 0) {
-      setError('Enter an amount greater than 0.');
+      setError('Amount > 0.');
       return;
     }
     setConfirming(true);
@@ -747,11 +792,19 @@ function PayModal({
     setBusy(true);
     setConfirming(false);
     try {
-      const res = await api<{ receipt_no: string }>(`/fees/${fee.student_id}/pay`, {
-        method: 'POST',
-        body: { month, amount_paid: paid, discount: Number(discount) || 0, payment_method: method },
-      });
-      onDone(res.receipt_no);
+      if (monthsCount > 1) {
+        const res = await api<{ receipt_no: string; payment_group_id: string }>(`/fees/${fee.student_id}/pay-advance`, {
+          method: 'POST',
+          body: { month, amount_paid: paid, discount: Number(discount) || 0, payment_method: method },
+        });
+        onDone({ receipt_no: res.receipt_no, payment_group_id: res.payment_group_id });
+      } else {
+        const res = await api<{ receipt_no: string }>(`/fees/${fee.student_id}/pay`, {
+          method: 'POST',
+          body: { month, amount_paid: paid, discount: Number(discount) || 0, payment_method: method },
+        });
+        onDone({ receipt_no: res.receipt_no });
+      }
     } catch (err) {
       setError(errText(err));
     } finally {
@@ -767,7 +820,27 @@ function PayModal({
         <strong>Remaining {fmtPKR(Math.max(0, remaining))}</strong>
       </p>
       <form onSubmit={submit} className="space-y-4" autoComplete="off">
-        <Field label="Amount paid (PKR)" hint={`Partial payments are allowed — the status updates automatically. Remaining: ${fmtPKR(Math.max(0, remaining))}.`}>
+        <div>
+          <span className="mb-1 block text-sm font-medium text-slate-700">Pay for</span>
+          <div className="flex flex-wrap gap-1.5">
+            {[1, 2, 3, 6, 12].map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => pickMonths(n)}
+                className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${monthsCount === n ? 'border-brand-700 bg-brand-700 text-white' : 'border-slate-300 bg-white text-slate-600'}`}
+              >
+                {n === 1 ? 'This month' : `${n} months`}
+              </button>
+            ))}
+          </div>
+          {monthsCount > 1 && (
+            <p className="mt-1 text-xs text-slate-500">
+              Covers {monthsCount} months from {monthName(month)} — oldest dues first, then future months.
+            </p>
+          )}
+        </div>
+        <Field label="Amount paid (PKR)" hint={`Remaining: ${fmtPKR(Math.max(0, remaining))}.`} tooltip="Partial payments are allowed — the status updates automatically.">
           <input className={inputCls} type="number" min={1} required value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Enter amount received" autoComplete="off" />
         </Field>
         <Field label="Discount (PKR)">
@@ -775,8 +848,11 @@ function PayModal({
           {/* P8-TOUR: sibling discount, explained in plain words. */}
           <span className="mt-1 flex items-center text-xs text-slate-500">
             Giving a sibling discount?
-            <Tooltip text="A sibling discount is a reduction for families with two or more children in the school. Enter that reduction here — it is taken off the amount due." />
+            <Tooltip text="A sibling discount is a reduction for families with two or more children in the school. It is taken off the amount due." />
           </span>
+          {monthsCount > 1 && (
+            <p className="mt-1 text-xs text-slate-500">Discount applies to the first month only.</p>
+          )}
         </Field>
         <Field label="Payment method">
           <select className={inputCls} value={method} onChange={(e) => setMethod(e.target.value)}>
@@ -794,7 +870,11 @@ function PayModal({
       <ConfirmDialog
         open={confirming}
         title="Record this payment?"
-        message={`Are you sure? This will record a payment of PKR ${Number(amount) || 0} for ${fee.student_name} (Class ${fee.class_name}, ${monthName(month)})${Number(discount) ? ` with a discount of PKR ${Number(discount)}` : ''}, via ${method}. This cannot be undone from here.`}
+        message={
+          monthsCount > 1
+            ? `Are you sure? This will record a payment of PKR ${Number(amount) || 0} for ${fee.student_name} (Class ${fee.class_name}), covering ${monthsCount} months from ${monthName(month)} — oldest unpaid dues first, then future months${Number(discount) ? `, with a discount of PKR ${Number(discount)} on the first month` : ''}, via ${method}. This cannot be undone from here.`
+            : `Are you sure? This will record a payment of PKR ${Number(amount) || 0} for ${fee.student_name} (Class ${fee.class_name}, ${monthName(month)})${Number(discount) ? ` with a discount of PKR ${Number(discount)}` : ''}, via ${method}. This cannot be undone from here.`
+        }
         confirmLabel="Confirm payment"
         tone="primary"
         busy={busy}
@@ -802,5 +882,302 @@ function PayModal({
         onCancel={() => setConfirming(false)}
       />
     </Modal>
+  );
+}
+
+interface ScholarshipAwardRow {
+  id: string;
+  student_id: string;
+  student_name: string;
+  roll_no: number | null;
+  class_id: string;
+  class_name: string;
+  exam_id: string;
+  exam_name: string | null;
+  exam_type: string;
+  group: '3-5' | '6-10';
+  position: number;
+  percentage: number | null;
+  percent: number;
+  monthly_amount_at_award: number;
+  amount_pkr: number;
+  status: string;
+  valid_from_month: string;
+  valid_until_month: string | null;
+  created_at: string;
+}
+
+interface ScholarshipPolicyView {
+  enabled: boolean;
+  top_n_3_5: number;
+  top_n_6_10: number;
+  default_pct: number;
+}
+
+/** Fees > Scholarships (2026-12-04): the auto-listed toppers of classes
+ * 3–5 and 6–10 after mid-term/annual results, with the admin-set
+ * percentage per student. Policy values are read-only here — they are
+ * changed in Settings (Scholarship policy). */
+function ScholarshipsTab({ classes }: { classes: ClassItem[] }) {
+  const { push } = useToast();
+  const [awards, setAwards] = useState<ScholarshipAwardRow[]>([]);
+  const [policy, setPolicy] = useState<ScholarshipPolicyView | null>(null);
+  const [groupFilter, setGroupFilter] = useState<'all' | '3-5' | '6-10'>('all');
+  const [showPast, setShowPast] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [revoking, setRevoking] = useState<ScholarshipAwardRow | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [addClassId, setAddClassId] = useState('');
+  const [addStudents, setAddStudents] = useState<{ id: string; name: string }[]>([]);
+  const [addStudentId, setAddStudentId] = useState('');
+  const [addPct, setAddPct] = useState('50');
+  const [addBusy, setAddBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [a, p] = await Promise.all([
+        api<ScholarshipAwardRow[]>('/scholarships'),
+        api<ScholarshipPolicyView>('/scholarships/policy'),
+      ]);
+      setAwards(Array.isArray(a) ? a : []);
+      setPolicy(p);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const loadAddStudents = async (classId: string) => {
+    setAddClassId(classId);
+    setAddStudentId('');
+    setAddStudents([]);
+    if (!classId) return;
+    try {
+      const res = await api<{ items: { id: string; name: string }[] }>(`/classes/${classId}/students?limit=200`);
+      setAddStudents(res.items ?? []);
+    } catch (e) {
+      push('error', errText(e));
+    }
+  };
+
+  const savePercent = async (award: ScholarshipAwardRow) => {
+    const raw = edits[award.id];
+    const pct = Number(raw);
+    if (raw === undefined || raw === '' || !Number.isInteger(pct) || pct < 0 || pct > 100) {
+      push('error', 'Enter a whole percent from 0 to 100.');
+      return;
+    }
+    setSavingId(award.id);
+    try {
+      await api(`/scholarships/${award.id}`, { method: 'PATCH', body: { percent: pct } });
+      push('success', 'Scholarship updated.');
+      setEdits((m) => {
+        const next = { ...m };
+        delete next[award.id];
+        return next;
+      });
+      await load();
+    } catch (e) {
+      push('error', errText(e));
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const doRevoke = async () => {
+    if (!revoking) return;
+    try {
+      await api(`/scholarships/${revoking.id}`, { method: 'DELETE' });
+      push('success', 'Scholarship removed.');
+      setRevoking(null);
+      await load();
+    } catch (e) {
+      push('error', errText(e));
+    }
+  };
+
+  const doAdd = async () => {
+    if (!addStudentId) {
+      push('error', 'Pick a student first.');
+      return;
+    }
+    const pct = Number(addPct);
+    if (!Number.isInteger(pct) || pct < 0 || pct > 100) {
+      push('error', 'Enter a whole percent from 0 to 100.');
+      return;
+    }
+    setAddBusy(true);
+    try {
+      await api('/scholarships', { method: 'POST', body: { student_id: addStudentId, percent: pct } });
+      push('success', 'Scholarship added.');
+      setAdding(false);
+      setAddClassId('');
+      setAddStudentId('');
+      await load();
+    } catch (e) {
+      push('error', errText(e));
+    } finally {
+      setAddBusy(false);
+    }
+  };
+
+  const visible = awards.filter(
+    (a) => (groupFilter === 'all' || a.group === groupFilter) && (showPast || a.status === 'active'),
+  );
+
+  if (loading && awards.length === 0) return <Spinner label="Loading scholarships…" />;
+  return (
+    <div>
+      {error && <ErrorBanner message={error} />}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold">Scholarships</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Top students from mid-term and annual results. The percentage applies to the original monthly fee, including advance months.
+          </p>
+          {policy && (
+            <p className="mt-1 text-sm text-slate-500">
+              Top {policy.top_n_3_5} per section (classes 3–5) · top {policy.top_n_6_10} per section (classes 6–10) · default {policy.default_pct}%{policy.enabled ? '' : ' · currently off'} ·{' '}
+              <a className="font-medium text-brand-700 hover:underline" href="/settings">Change in Settings</a>
+            </p>
+          )}
+        </div>
+        <Button onClick={() => setAdding(true)}>Add scholarship</Button>
+      </div>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        <select className={inputCls + ' w-auto'} value={groupFilter} onChange={(e) => setGroupFilter(e.target.value as typeof groupFilter)} aria-label="Filter by group">
+          <option value="all">Both groups</option>
+          <option value="3-5">Classes 3–5</option>
+          <option value="6-10">Classes 6–10</option>
+        </select>
+        <label className="flex items-center gap-2 text-sm text-slate-600">
+          <input type="checkbox" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} />
+          Show past scholarships
+        </label>
+      </div>
+
+      {visible.length === 0 ? (
+        <div className="mt-4">
+          <EmptyState
+            title="No scholarships yet"
+            body="Top students appear here after mid-term or annual results are saved for classes 3–10."
+          />
+        </div>
+      ) : (
+        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <table className="w-full min-w-[720px] text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+                <th className="px-4 py-3">Student</th>
+                <th className="px-4 py-3">Class</th>
+                <th className="px-4 py-3">Exam</th>
+                <th className="px-4 py-3">Position</th>
+                <th className="px-4 py-3">Discount</th>
+                <th className="px-4 py-3">Percent</th>
+                <th className="px-4 py-3">Valid</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {visible.map((a) => (
+                <tr key={a.id} className="hover:bg-slate-50">
+                  <td className="px-4 py-2.5 font-medium">{a.student_name}{a.roll_no !== null ? ` (Roll ${a.roll_no})` : ''}</td>
+                  <td className="px-4 py-2.5">{a.class_name}</td>
+                  <td className="px-4 py-2.5">{a.exam_name ?? a.exam_type}</td>
+                  <td className="px-4 py-2.5">{a.position > 0 ? `#${a.position}` : '—'}{a.percentage !== null ? ` · ${Math.round(a.percentage)}%` : ''}</td>
+                  <td className="px-4 py-2.5">{fmtPKR(a.amount_pkr)} / month</td>
+                  <td className="px-4 py-2.5">
+                    {a.status === 'active' ? (
+                      <span className="flex items-center gap-1.5">
+                        <input
+                          className={inputCls + ' w-16 px-2 py-1 text-center'}
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={edits[a.id] ?? String(a.percent)}
+                          onChange={(e) => setEdits((m) => ({ ...m, [a.id]: e.target.value }))}
+                          aria-label={`Percent for ${a.student_name}`}
+                        />
+                        <span>%</span>
+                        {edits[a.id] !== undefined && edits[a.id] !== String(a.percent) && (
+                          <button className="font-medium text-brand-700 hover:underline" disabled={savingId === a.id} onClick={() => void savePercent(a)}>
+                            Save
+                          </button>
+                        )}
+                      </span>
+                    ) : (
+                      <span>{a.percent}%</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    {monthName(a.valid_from_month)}{a.valid_until_month ? ` – ${monthName(a.valid_until_month)}` : ' – now'}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    {a.status === 'active' ? <Badge tone="green">Active</Badge> : a.status === 'revoked' ? <Badge tone="red">Removed</Badge> : <Badge tone="slate">Past</Badge>}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    {a.status === 'active' && (
+                      <button className="font-medium text-red-600 hover:underline" onClick={() => setRevoking(a)}>Remove</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {adding && (
+        <Modal title="Add scholarship" onClose={() => setAdding(false)}>
+          <div className="space-y-4">
+            <Field label="Class">
+              <select className={inputCls} value={addClassId} onChange={(e) => void loadAddStudents(e.target.value)}>
+                <option value="">Pick a class</option>
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>{displayClass(c)}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Student">
+              <select className={inputCls} value={addStudentId} onChange={(e) => setAddStudentId(e.target.value)} disabled={!addClassId}>
+                <option value="">Pick a student</option>
+                {addStudents.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Percent of the monthly fee">
+              <input className={inputCls} type="number" min={0} max={100} value={addPct} onChange={(e) => setAddPct(e.target.value)} />
+            </Field>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setAdding(false)}>Cancel</Button>
+              <Button onClick={() => void doAdd()} disabled={addBusy}>{addBusy ? 'Adding…' : 'Add scholarship'}</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      <ConfirmDialog
+        open={revoking !== null}
+        title="Remove this scholarship?"
+        message={revoking ? `This will remove ${revoking.student_name}'s ${revoking.percent}% scholarship. Future fee records will no longer include the discount.` : ''}
+        confirmLabel="Remove scholarship"
+        tone="danger"
+        onConfirm={() => void doRevoke()}
+        onCancel={() => setRevoking(null)}
+      />
+    </div>
   );
 }

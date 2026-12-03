@@ -13,11 +13,12 @@ import { api, apiDownload, apiPrint, ApiClientError } from '../lib/api';
 import type { ClassItem, PageResult, Student } from '../lib/types';
 import { Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
+import Tooltip from '../components/Tooltip';
 import { useLanguage } from '../lib/i18n';
 import { displayClass, fmtDateTz } from '../lib/utils';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or create certificates. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load or create certificates.';
 }
 
 interface StudentLite {
@@ -97,7 +98,7 @@ export default function CertificatesPage() {
         setClasses(d.items);
         if (d.items[0]) setClassId(d.items[0].id);
       })
-      .catch(() => setError('Could not load classes.'))
+      .catch(() => setError('Couldn’t load classes.'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -112,7 +113,7 @@ export default function CertificatesPage() {
         setCerts([]);
         setIdCardIssuedAt(null);
       })
-      .catch(() => setError('Could not load students.'));
+      .catch(() => setError('Couldn’t load students.'));
   }, [classId]);
 
   useEffect(loadStudents, [loadStudents]);
@@ -131,7 +132,7 @@ export default function CertificatesPage() {
         setDetails(detailsFromStudent(s));
         setIdCardIssuedAt(s.id_card_issued_at ?? null);
       })
-      .catch(() => setError('Could not load student details.'));
+      .catch(() => setError('Couldn’t load student details.'));
   }, [studentId]);
 
   useEffect(loadStudentDetail, [loadStudentDetail]);
@@ -250,7 +251,9 @@ export default function CertificatesPage() {
         {studentId && details && (
           <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4">
             <h2 className="text-sm font-semibold text-slate-800">Details on the certificate — pre-filled from the saved record</h2>
-            <p className="mt-0.5 text-xs text-slate-500">Check these before issuing. Edits apply to this certificate only; the student record is not changed.</p>
+            <p className="mt-0.5 text-xs text-slate-500">Check these before issuing.
+              <Tooltip text="Edits apply to this certificate only; the student record is not changed." />
+            </p>
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <Field label="Student name">
                 <input className={inputCls} value={details.name} onChange={(e) => setDetail('name', e.target.value)} />

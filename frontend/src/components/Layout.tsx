@@ -62,6 +62,10 @@ const NAV: { to: string; labelKey: string; icon: string; roles: Role[]; collegeO
   { to: '/recycle-bin', labelKey: 'recycle-bin', icon: '♻', roles: ['admin', 'platform_admin'] },
   { to: '/change-history', labelKey: 'change-history', icon: '↺', roles: ['admin', 'platform_admin'] },
   { to: '/settings', labelKey: 'settings', icon: '⚙', roles: ['admin', 'platform_admin'] },
+  // Posters (2026-12-04): AI poster/ad page — non-main (the 2026-12-02
+  // sidebar trim keeps 10 main options); reachable from Settings >
+  // AI / Poster and by direct link.
+  { to: '/posters', labelKey: 'posters', icon: '🖼', roles: ['admin', 'platform_admin'] },
   // 6D: 2FA, roles & permissions, data export, deletion requests, login alerts, backups.
   { to: '/security', labelKey: 'security', icon: '🔒', roles: ['admin', 'platform_admin'] },
 ];
@@ -135,7 +139,17 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         ))}
       </nav>
       <div className="border-t border-slate-200 px-4 py-3 text-xs text-slate-500">
-        <p className="truncate font-medium text-slate-700">{user?.email}</p>
+        {/* Settings (2026-12-04, item 7): bottom of the dashboard menu,
+            next to the account/email block. Shown only when the role's
+            nav contains /settings (admin/platform_admin) — the shell
+            stays admin-only; the sidebar trim keeps it out of `main`. */}
+        {visibleNav.some((n) => n.to === '/settings') && (
+          <NavLink to="/settings" onClick={onNavigate} className={navLinkClass}>
+            <span className="w-5 text-center">⚙</span>
+            {nav('settings')}
+          </NavLink>
+        )}
+        <p className="mt-2 truncate font-medium text-slate-700">{user?.email}</p>
         <p className="capitalize">{user?.role}</p>
         <button
           onClick={() => {

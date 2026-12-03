@@ -65,7 +65,8 @@ describe('WhatsAppSendPanel', () => {
 
   it('explains that opening is recorded as opened, not delivered', () => {
     render(<WhatsAppSendPanel links={LINKS} />);
-    expect(screen.getByText(/records.*opened in WhatsApp/i)).toBeTruthy();
+    expect(screen.getByText(/Opened.*≠ delivered/)).toBeTruthy();
+    expect(document.querySelector('button[title*="opened in WhatsApp"]')).toBeTruthy();
   });
 });
 

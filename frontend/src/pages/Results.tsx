@@ -12,9 +12,10 @@ import { EXAM_TYPE_LABELS } from '../lib/types';
 import { displayClass } from '../lib/utils';
 import { Badge, Button, EmptyState, Field, inputCls, Modal, Pager, Spinner, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
+import Tooltip from '../components/Tooltip';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or save results. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : "Couldn’t load results.";
 }
 
 const LOW_CONFIDENCE = 0.7;
@@ -262,7 +263,7 @@ export default function ResultsPage() {
           setExamId(pickExamForClass(first.id, e));
         }
       })
-      .catch(() => setError('Could not load classes or exams.'))
+      .catch(() => setError('Couldn’t load classes or exams.'))
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -380,7 +381,7 @@ export default function ResultsPage() {
 
   const uploadSheet = async (file: File) => {
     if (!examName.trim()) {
-      setError('Enter the exam name first (e.g. Midterm, Final, Monthly Test).');
+      setError('Enter exam name.');
       return;
     }
     setUploading(true);
@@ -472,12 +473,12 @@ export default function ResultsPage() {
         remarks: r.remarks.trim() || undefined,
       }));
     if (rows.length === 0) {
-      push('error', 'Add at least one row with a roll number and a name.');
+      push('error', 'Add a row.');
       return;
     }
     const name = manualExamName.trim() || exams.find((e) => e.id === examId)?.name || '';
     if (!name) {
-      push('error', 'Pick an exam or type a new exam name.');
+      push('error', 'Pick or type an exam.');
       return;
     }
     setManualSaving(true);
@@ -507,7 +508,7 @@ export default function ResultsPage() {
         `${API_BASE}/results/report-card/${reportStudent}/${examId}`,
         { headers: token ? { Authorization: `Bearer ${token}` } : {} },
       );
-      if (!res.ok) throw new Error('Could not load the report card.');
+      if (!res.ok) throw new Error('Couldn’t load the report card.');
       // D3: the backend HTML leaves every per-subject Total as "—" — fill
       // it from this student's already-loaded result row(s) for the exam
       // (matched by student id, falling back to name for unlinked rows
@@ -640,7 +641,9 @@ export default function ResultsPage() {
               </Button>
               <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadSheet(f); e.target.value = ''; }} />
             </div>
-            <p className="w-full text-xs text-slate-500">Photo or scan of the result sheet (English or Urdu headings). Nothing is saved until you review and confirm.</p>
+            <p className="w-full text-xs text-slate-500">Photo or scan of the result sheet.
+              <Tooltip text="English or Urdu headings. Nothing is saved until you review and confirm." />
+            </p>
           </div>
 
           {summary && (
@@ -842,7 +845,9 @@ export default function ResultsPage() {
               {saving ? 'Saving…' : `Confirm & save ${reviewRows.length} results`}
             </Button>
           </div>
-          <p className="mt-2 text-xs text-slate-500">Publish drafts SMS to linked students&apos; parents — drafts wait for admin approval in Messages before anything is sent. No student is ever created from a sheet row.</p>
+          <p className="mt-2 text-xs text-slate-500">Publish drafts SMS to parents.
+            <Tooltip text="Drafts wait for admin approval in Messages before anything is sent. No student is ever created from a sheet row." />
+          </p>
         </Modal>
       )}
 
@@ -906,7 +911,9 @@ export default function ResultsPage() {
       {linking && (
         <Modal title={`Link — ${linking.student_name} (roll ${linking.roll_no})`} onClose={() => setLinking(null)}>
           <div className="space-y-3">
-            <p className="text-sm text-slate-600">No student was matched automatically. Pick the existing student this row belongs to — this never creates a student.</p>
+            <p className="text-sm text-slate-600">Pick the existing student.
+              <Tooltip text="No student was matched automatically. Pick the existing student this row belongs to — this never creates a student." />
+            </p>
             <Field label="Student in this class">
               <select className={inputCls} value={linkTarget} onChange={(e) => setLinkTarget(e.target.value)}>
                 <option value="">Select a student…</option>
@@ -1037,7 +1044,9 @@ function EditResultForm({ row, onClose, onSaved }: { row: ResultRow; onClose: ()
       <Field label="Father's name">
         <input className={inputCls} value={fatherName} onChange={(e) => setFatherName(e.target.value)} placeholder="e.g. Muhammad Raza" autoComplete="off" />
       </Field>
-      <p className="text-xs text-slate-500">Percentage and grade are recomputed from the marks; positions are recomputed for the whole exam and class.</p>
+      <p className="text-xs text-slate-500">Marks are recomputed automatically.
+        <Tooltip text="Percentage and grade are recomputed from the marks; positions are recomputed for the whole exam and class." />
+      </p>
       <div className="flex justify-end gap-2">
         <Button variant="secondary" onClick={onClose}>Cancel</Button>
         <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</Button>

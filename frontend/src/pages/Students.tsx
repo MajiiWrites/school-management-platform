@@ -54,7 +54,7 @@ export default function StudentsPage() {
         setError('');
         if (d.items.length > 0) setClassId((prev) => prev || d.items[0].id);
       })
-      .catch(() => setError('Could not load classes.'))
+      .catch(() => setError('Couldn’t load classes.'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -80,7 +80,7 @@ export default function StudentsPage() {
       })
       .catch((e) => {
         if (isAbortError(e)) return; // superseded by a newer keystroke
-        setError('Could not load students.');
+        setError('Couldn’t load students.');
       })
       .finally(() => {
         if (searchAbort.current === controller) {
@@ -106,7 +106,7 @@ export default function StudentsPage() {
       </div>
       {error && <ErrorBanner message={error} onRetry={() => { loadClasses(); loadStudents(); }} />}
       {/* Round 5 (F6): error and empty states are mutually exclusive — a
-          failed load used to show "Could not load classes." AND "No
+          failed load used to show "Couldn’t load classes." AND "No
           classes yet — Add a class first", which read as if every class
           had been deleted. The empty state only renders when the load
           succeeded and there really are no classes. */}

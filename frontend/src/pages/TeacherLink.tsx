@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { api, ApiClientError } from '../lib/api';
 import type { AttendanceStatus, TeacherLinkData } from '../lib/types';
 import { Badge, Button, Card, EmptyState, Spinner } from '../components/ui';
+import Tooltip from '../components/Tooltip';
 import ConfirmDialog from '../components/ConfirmDialog';
 import DeveloperFooter from '../components/DeveloperFooter';
 import { Brand } from '../components/Brand';
@@ -36,6 +37,11 @@ export default function TeacherLinkPage() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  // Locked view (2026-12-04): today's attendance was already submitted
+  // and the admin has not unlocked it. Shows ONLY "Attendance already
+  // submitted" — no roster, no counts, no form. Distinct from `saved`
+  // (this session's own successful submit).
+  const [locked, setLocked] = useState(false);
   const [pendingOffline, setPendingOffline] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const [confirmingSubmit, setConfirmingSubmit] = useState(false);
@@ -49,10 +55,18 @@ export default function TeacherLinkPage() {
 
   // Apply a verified roster: saved statuses first, then any marks the
   // teacher already made on this device (disconnect recovery).
+  // A locked day (submitted, not unlocked) shows no roster at all.
   const applyRoster = useCallback((d: TeacherLinkData, verified: boolean) => {
     setData(d);
     setCodeVerified(Boolean(d.code_verified));
     if (verified) localStorage.setItem(cacheKey(token!), JSON.stringify(d));
+    if (d.already_submitted && d.attendance_unlocked !== true) {
+      setLocked(true);
+      setSaved(false);
+      setStatuses({});
+      return;
+    }
+    setLocked(false);
     const initial: StatusMap = {};
     d.students.forEach((s) => {
       initial[s.id] = s.status ?? 'present';
@@ -82,7 +96,6 @@ export default function TeacherLinkPage() {
       } catch { /* ignore */ }
     }
     setStatuses(initial);
-    if (d.already_submitted) setSaved(true);
   }, [token]);
 
   const load = useCallback(async () => {
@@ -122,7 +135,7 @@ export default function TeacherLinkPage() {
             : e.message,
         );
       } else {
-        setError('Could not open this link. Check your connection and try again.');
+        setError('Couldn’t open this link. Check your connection and try again.');
       }
     } finally {
       setLoading(false);
@@ -147,7 +160,7 @@ export default function TeacherLinkPage() {
           ? 'Wrong code. Ask your school admin for this class attendance code.'
           : e instanceof ApiClientError
             ? e.message
-            : 'Could not verify the code. Check your connection and try again.',
+            : 'Couldn’t verify the code. Check your connection and try again.',
       );
     } finally {
       setVerifying(false);
@@ -180,11 +193,11 @@ export default function TeacherLinkPage() {
   // at submit time never loses them: reopening the link (after the code)
   // restores exactly what was marked.
   useEffect(() => {
-    if (!token || !data || saved || data.students.length === 0) return;
+    if (!token || !data || saved || locked || data.students.length === 0) return;
     try {
       localStorage.setItem(draftKey(token, data.date), JSON.stringify(statuses));
     } catch { /* storage full/blocked — marks still work this session */ }
-  }, [token, data, statuses, saved]);
+  }, [token, data, statuses, saved, locked]);
 
   const submit = useCallback(async () => {
     if (!token || !data) return;
@@ -214,7 +227,13 @@ export default function TeacherLinkPage() {
         localStorage.setItem(pendingKey(token), JSON.stringify(payload));
         setPendingOffline(true);
       } else if (e instanceof ApiClientError && e.status === 409) {
-        setSaved(true);
+        // Already submitted (or a non-school day): the pending payload
+        // is stale — the server already has today's state. Drop it, then
+        // reload so the page shows the authoritative locked /
+        // non-school-day state instead of a misleading "saved" card.
+        localStorage.removeItem(pendingKey(token));
+        setPendingOffline(false);
+        await load();
       } else if (e instanceof ApiClientError && e.status === 401) {
         // Code changed/rejected at submit: send the teacher back to the
         // code screen instead of swallowing the marks (draft is saved).
@@ -223,18 +242,18 @@ export default function TeacherLinkPage() {
         setCodeError('Wrong code. Enter the class code again to submit.');
         setError(e.message);
       } else {
-        setError(e instanceof ApiClientError ? e.message : 'Could not save attendance.');
+        setError(e instanceof ApiClientError ? e.message : 'Couldn’t save attendance.');
       }
     } finally {
       setSaving(false);
     }
-  }, [token, data, statuses, codeVerified, code]);
+  }, [token, data, statuses, codeVerified, code, load]);
 
   // Auto-retry pending payload when connectivity returns.
   useEffect(() => {
-    if (!online || !pendingOffline || saved) return;
+    if (!online || !pendingOffline || saved || locked) return;
     submit();
-  }, [online, pendingOffline, saved, submit]);
+  }, [online, pendingOffline, saved, locked, submit]);
 
   const setAll = (status: AttendanceStatus) => {
     if (!data) return;
@@ -316,7 +335,19 @@ export default function TeacherLinkPage() {
             </Button>
           </form>
           <p className="mt-3 text-xs text-slate-500">
-            Don&apos;t know the code? Ask your school admin. The code is never shown on this page.
+            Don&apos;t know the code? Ask your school admin.
+            <Tooltip text="The code is never shown on this page." />
+          </p>
+        </Card>
+      ) : locked && data ? (
+        <Card className="p-6 text-center">
+          <p className="text-4xl">🔒</p>
+          <h1 className="mt-2 text-xl font-bold text-slate-900">Attendance already submitted</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Class {classLabel} · {data.date}
+          </p>
+          <p className="mt-3 text-xs text-slate-500">
+            If something is wrong, ask the school admin to unlock it.
           </p>
         </Card>
       ) : saved && data ? (
@@ -337,6 +368,15 @@ export default function TeacherLinkPage() {
           <p className="mt-4 text-xs text-slate-500">
             Attendance for this class today is locked. If something is wrong, ask the school admin to unlock it.
           </p>
+        </Card>
+      ) : data?.non_school_day ? (
+        <Card className="p-6 text-center">
+          <p className="text-4xl">📅</p>
+          <h1 className="mt-2 text-xl font-bold text-slate-900">No attendance today</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Class {classLabel} · {data.date}
+          </p>
+          <p className="mt-3 text-sm text-slate-700">Today is a Sunday or a school holiday.</p>
         </Card>
       ) : data ? (
         <>

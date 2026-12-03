@@ -48,7 +48,7 @@ export default function DashboardPage() {
       });
       setVerifyResendResult(data.message);
     } catch {
-      setVerifyResendResult('Could not resend the verification email. Please try again.');
+      setVerifyResendResult('Couldn’t resend the verification email.');
     } finally {
       setVerifyResendBusy(false);
     }
@@ -78,7 +78,7 @@ export default function DashboardPage() {
           platformApi.getNotice().then((n) => setPlatformNotice(n.notice)).catch(() => undefined);
         }
       })
-      .catch(() => setError('Could not load the dashboard.'))
+      .catch(() => setError('Couldn’t load the dashboard.'))
       .finally(() => setLoading(false));
     api<SmsStatus>('/sms/status')
       .then((s) => setSms(s))

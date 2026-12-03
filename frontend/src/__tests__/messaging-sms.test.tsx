@@ -60,6 +60,7 @@ describe('SmsSendPanel', () => {
 
   it('explains that opening is recorded as opened, not delivered', () => {
     render(<SmsSendPanel links={LINKS} />);
-    expect(screen.getByText(/records.*opened in Messages/i)).toBeTruthy();
+    expect(screen.getByText(/Opened.*≠ delivered/)).toBeTruthy();
+    expect(document.querySelector('button[title*="opened in Messages"]')).toBeTruthy();
   });
 });

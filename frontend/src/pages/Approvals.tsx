@@ -12,9 +12,10 @@ import { api, ApiClientError } from '../lib/api';
 import type { PageResult } from '../lib/types';
 import { fmtDateTime } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Modal, Pager, Spinner, Tabs, useToast } from '../components/ui';
+import Tooltip from '../components/Tooltip';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or update approvals. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load or update approvals.';
 }
 
 export interface ApprovalRow {
@@ -141,8 +142,8 @@ export default function ApprovalsPage() {
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Approval Queue</h1>
         <p className="text-sm text-slate-500">
-          Clerk creates, updates and deletes wait here until an admin approves or rejects them. Approving applies the
-          change (e.g. the student appears); rejecting applies nothing.
+          Clerk changes wait here for approval.
+          <Tooltip text="Clerk creates, updates and deletes wait here until an admin approves or rejects them. Approving applies the change (e.g. the student appears); rejecting applies nothing." />
         </p>
       </div>
 

@@ -11,7 +11,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import { EXAM_TYPE_LABELS } from '../lib/types';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or save exams. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load or save exams.';
 }
 
 export default function ExamsPage() {
@@ -59,7 +59,7 @@ export default function ExamsPage() {
         setPassing(ps);
         setError('');
       })
-      .catch(() => setError('Could not load exams.'))
+      .catch(() => setError('Couldn’t load exams.'))
       .finally(() => setLoading(false));
   }, [sessionFilter, typeFilter, scaleClass]);
 

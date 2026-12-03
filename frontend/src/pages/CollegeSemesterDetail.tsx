@@ -12,9 +12,10 @@ import type { ClassItem, CollegeCourse, CollegeMark, ExamItem, PageResult, Staff
 import { displayClass } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Modal, Spinner, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
+import Tooltip from '../components/Tooltip';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load this semester. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load this semester.';
 }
 
 interface SemesterLocationState {
@@ -434,7 +435,9 @@ function MarksEntryForm({ semesterId: _semesterId, examId, courses, onSaved }: {
   return (
     <Card className="p-5">
       <h2 className="text-base font-semibold">Enter marks</h2>
-      <p className="mt-1 text-sm text-slate-500">Marks save per student per course (the API upserts — re-saving a mark updates it).</p>
+      <p className="mt-1 text-sm text-slate-500">Marks save per student per course.
+        <Tooltip text="Re-saving a mark updates it." />
+      </p>
       <div className="mt-3 grid gap-3 sm:grid-cols-3">
         <Field label="Course">
           <select className={inputCls} value={courseId} onChange={(e) => setCourseId(e.target.value)}>

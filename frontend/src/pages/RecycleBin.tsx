@@ -14,9 +14,10 @@ import type { DeletedRecord, PageResult } from '../lib/types';
 import { fmtDate, fmtDateTime } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Spinner, Tabs, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
+import Tooltip from '../components/Tooltip';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or update deleted records. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load or update deleted records.';
 }
 
 /** Soft-deletable entity types the backend supports (hardening/helpers.ts). */
@@ -173,8 +174,8 @@ export default function RecycleBinPage() {
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Recycle Bin</h1>
         <p className="text-sm text-slate-500">
-          Deleted classes, students, fee records, exams and results stay here for 30 days. Restore them any time
-          before the deadline — after that they are gone for good.
+          Deleted items stay here for 30 days.
+          <Tooltip text="Deleted classes, students, fee records, exams and results stay here for 30 days. Restore them any time before the deadline — after that they are gone for good." />
         </p>
       </div>
 

@@ -9,10 +9,11 @@ import { api } from '../lib/api';
 import type { ClassItem } from '../lib/types';
 import { displayClass } from '../lib/utils';
 import { Badge, Button, EmptyState, ErrorBanner, Field, inputCls, Modal, Pager, Spinner, Tabs, useToast } from '../components/ui';
+import Tooltip from '../components/Tooltip';
 import ConfirmDialog from '../components/ConfirmDialog';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or save admissions. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load or save admissions.';
 }
 
 const STATUS_LABEL: Record<AdmissionStatus, string> = {
@@ -61,7 +62,7 @@ export default function AdmissionsPage() {
         setPublicFormUrl(d.public_form_url);
         setError('');
       })
-      .catch(() => setError('Could not load admission inquiries.'))
+      .catch(() => setError('Couldn’t load admission inquiries.'))
       .finally(() => setLoading(false));
   }, [status, page]);
 
@@ -87,7 +88,7 @@ export default function AdmissionsPage() {
       await navigator.clipboard.writeText(publicFormUrl);
       push('success', 'Public admissions link copied — share it with parents.');
     } catch {
-      push('error', 'Could not copy — copy the link text manually.');
+      push('error', 'Couldn’t copy — copy the link text manually.');
     }
   };
 
@@ -99,8 +100,8 @@ export default function AdmissionsPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Admissions</h1>
           <p className="text-sm text-slate-500">
-            Online inquiries from parents — move them along the pipeline, then Admit to create the student and the first
-            fee voucher in one step.
+            Online inquiries from parents.
+            <Tooltip text="Move inquiries along the pipeline, then Admit to create the student and the first fee voucher in one step." />
           </p>
         </div>
         {publicFormUrl && (
@@ -239,7 +240,7 @@ function AdmitModal({
   useEffect(() => {
     api<PageResult<ClassItem>>('/classes')
       .then((d) => setClasses(d.items))
-      .catch(() => setError('Could not load classes.'));
+      .catch(() => setError('Couldn’t load classes.'));
   }, []);
 
   const submit = (e: FormEvent) => {

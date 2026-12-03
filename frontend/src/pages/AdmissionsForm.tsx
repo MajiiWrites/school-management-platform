@@ -40,7 +40,7 @@ export default function AdmissionsFormPage() {
       setError(
         e instanceof ApiClientError && e.status === 404
           ? 'This admissions page does not exist. Please check the link from the school.'
-          : 'Could not open this page. Check your connection and try again.',
+          : 'Couldn’t open this page. Check your connection and try again.',
       );
     } finally {
       setLoading(false);
@@ -68,7 +68,7 @@ export default function AdmissionsFormPage() {
       });
       setSubmitted(true);
     } catch (err) {
-      setSubmitError(err instanceof ApiClientError ? err.message : 'Could not send your inquiry. Please try again.');
+      setSubmitError(err instanceof ApiClientError ? err.message : 'Couldn’t send your inquiry.');
     } finally {
       setSubmitting(false);
     }

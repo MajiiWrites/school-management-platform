@@ -13,7 +13,7 @@ import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Modal, S
 import ConfirmDialog from '../components/ConfirmDialog';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load college programs. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load college programs.';
 }
 
 export default function CollegeProgramsPage() {

@@ -9,10 +9,11 @@ import type { ClassItem, PageResult, StaffItem, Student } from '../lib/types';
 import { displayClass } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Modal, Spinner, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
+import Tooltip from '../components/Tooltip';
 import StudentsPanel from './StudentsPanel';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or save classes. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : "Couldn’t load classes.";
 }
 
 export default function ClassesPage() {
@@ -48,7 +49,7 @@ export default function ClassesPage() {
         setClasses(d.items);
         setError('');
       })
-      .catch(() => setError('Could not load classes.'))
+      .catch(() => setError('Couldn’t load classes.'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -195,7 +196,7 @@ function ClassCard({
   const saveCode = async (remove: boolean) => {
     const value = remove ? null : codeValue.trim();
     if (!remove && !/^\d{4,}$/.test(value ?? '')) {
-      setCodeError('Code must be at least 4 digits (numbers only, no maximum length).');
+      setCodeError('Min. 4 digits.');
       return;
     }
     setCodeBusy(true);
@@ -338,7 +339,8 @@ function ClassCard({
         ) : c.attendance_link_active ? (
           <>
             <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-              An active link exists for this class, but it was created before this update so the link itself can&apos;t be shown. Regenerate to get a link you can copy and share.
+              An active link exists, but it was created before this update and can&apos;t be shown.
+              <Tooltip text="The link itself was created before links could be shown again. Regenerate to get a link you can copy and share — the old link stops working." />
             </p>
             <div className="flex flex-wrap gap-2">
               <Button variant="secondary" disabled={busy} onClick={() => setConfirmKind('regen')}>Regenerate link</Button>
@@ -358,9 +360,14 @@ function ClassCard({
           {codeSet ? <Badge tone="green">Code set</Badge> : <Badge tone="slate">No code</Badge>}
         </div>
         <p className="text-sm text-slate-600">
-          {codeSet
-            ? 'The teacher must enter this class code every time they open the attendance link. Only share it with this class teacher.'
-            : 'No code set — the link opens without a code. Set one so only this class teacher can mark attendance.'}
+          {codeSet ? 'Code required to open the link.' : 'No code — link opens freely.'}
+          <Tooltip
+            text={
+              codeSet
+                ? 'The teacher must enter this class code every time they open the attendance link. Only share it with this class teacher.'
+                : 'No code set — the link opens without a code. Set one so only this class teacher can mark attendance.'
+            }
+          />
         </p>
         {showCodeForm ? (
           <form
@@ -370,7 +377,7 @@ function ClassCard({
             }}
             className="space-y-2"
           >
-            <Field label="New code (digits only, minimum 4 digits, no maximum length)">
+            <Field label="New code" tooltip="Digits only, minimum 4 digits, no maximum length.">
               <input
                 className={inputCls}
                 inputMode="numeric"
@@ -553,7 +560,7 @@ function ClassForm({
           </select>
           {teachers.length === 0 && (
             <p className="mt-1 text-xs text-slate-500">
-              No teachers added yet — <Link className="font-medium text-brand-700 hover:underline" to="/teachers">add them in Teachers</Link>, then pick one here instead of typing the name.
+              No teachers added yet — <Link className="font-medium text-brand-700 hover:underline" to="/teachers">add them in Teachers</Link>.
             </p>
           )}
         </Field>
@@ -563,7 +570,6 @@ function ClassForm({
         <Field label="Teacher phone (optional)" hint="Pakistan format, e.g. 03001234567">
           <input className={inputCls} type="tel" value={teacherPhone} onChange={(e) => setTeacherPhone(e.target.value)} placeholder="03XX XXXXXXX" autoComplete="off" />
         </Field>
-        <p className="text-xs text-slate-500">Only class name and teacher name are required — section and teacher phone can be added later.</p>
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save class'}</Button>
@@ -625,7 +631,7 @@ export function ClassDetailPage() {
     setLoading(true);
     api<ClassItem>(`/classes/${id}`)
       .then((c) => setCls(c))
-      .catch(() => setError('Could not load this class.'))
+      .catch(() => setError('Couldn’t load this class.'))
       .finally(() => setLoading(false));
   }, [id]);
 
@@ -646,7 +652,7 @@ export function ClassDetailPage() {
       })
       .catch((e) => {
         if (isAbortError(e)) return; // superseded by a newer keystroke
-        setError('Could not load students.');
+        setError('Couldn’t load students.');
       })
       .finally(() => {
         if (searchAbort.current === controller) {

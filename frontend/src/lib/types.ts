@@ -52,6 +52,15 @@ export interface SchoolSettings {
   org_type?: string;
   admin_name?: string;
   admin_phone_masked?: string;
+  /** AI/Poster (2026-12-04): derived status only — the key itself is
+   * never stored or returned. Present only when the backend includes it. */
+  gemini_configured?: boolean;
+  /** Scholarship policy (2026-12-04): settings keys for the Fees >
+   * Scholarships auto-list. Present when set; defaults apply otherwise. */
+  scholarship_enabled?: boolean;
+  scholarship_top_n_3_5?: number;
+  scholarship_top_n_6_10?: number;
+  scholarship_default_pct?: number;
 }
 
 export interface DashboardData {
@@ -138,6 +147,10 @@ export interface Student {
   parent2_phone_masked?: string | null;
   parent2_opt_out?: boolean;
   id_card_issued_at?: string | null;
+  /** Photo (2026-12-04): list rows carry only the boolean; the
+   * single-student GET returns the data URL in `photo_url`. */
+  has_photo?: boolean;
+  photo_url?: string | null;
 }
 
 export interface ResultRow {
@@ -191,6 +204,10 @@ export interface OcrRow {
    * have none). Below 0.7 the row is highlighted for checking against
    * the photo. */
   confidence?: number | null;
+  /** Local-only: a photo attached to this row on the review screen
+   * (compressed data URL). NEVER sent to the confirm endpoint — it is
+   * saved per student with a PATCH after the rows are confirmed. */
+  photo_url?: string | null;
 }
 
 export interface OcrUpload {
@@ -217,6 +234,9 @@ export interface TeacherLinkData {
   code_required?: boolean;
   code_verified?: boolean;
   non_school_day?: boolean;
+  /** Attendance lock (2026-12-04): true when the admin unlocked today's
+   * submitted day; absent on older cached payloads (treated as locked). */
+  attendance_unlocked?: boolean;
 }
 
 /* ------------------------------------------------------------------ */

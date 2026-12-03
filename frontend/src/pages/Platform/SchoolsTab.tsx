@@ -7,6 +7,7 @@ import { platformApi, type PlatformSchool } from '../../lib/platform';
 import { fmtDateTime } from '../../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, Pager, Spinner, inputCls, useToast } from '../../components/ui';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import Tooltip from '../../components/Tooltip';
 import { TypedConfirmDialog, errText } from './shared';
 
 export default function SchoolsTab() {
@@ -253,8 +254,8 @@ export default function SchoolsTab() {
                 <Button variant="danger" disabled={busy} onClick={() => setDeleteTarget(selected)}>Delete school…</Button>
               </div>
               <p className="mt-2 text-xs text-slate-500">
-                Suspending blocks the school&apos;s logins until it is activated again. Deleting is permanent and
-                requires typing the exact school name.
+                Deleting is permanent and requires typing the exact school name.
+                <Tooltip text="Suspending blocks the school's logins until it is activated again." />
               </p>
             </>
           )}

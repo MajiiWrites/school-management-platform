@@ -38,7 +38,7 @@ export default function NotificationsPage() {
         setCenter(d);
         setError('');
       })
-      .catch(() => setError('Could not load the notification center.'))
+      .catch(() => setError('Couldn’t load the notification center.'))
       .finally(() => setLoading(false));
     // Phase 9 fix (stale header badge): opening the notification center
     // counts as viewing the notifications, so mark the unread ones read

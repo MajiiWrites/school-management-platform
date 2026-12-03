@@ -36,6 +36,7 @@ const ParentsPage = lazy(() => import('./pages/Parents'));
 const AdmissionsPage = lazy(() => import('./pages/Admissions'));
 const HomeworkPage = lazy(() => import('./pages/Homework'));
 const SettingsPage = lazy(() => import('./pages/Settings'));
+const PostersPage = lazy(() => import('./pages/Posters'));
 const ReportsPage = lazy(() => import('./pages/Reports'));
 // 6C-2 pages: expenses, announcements, events, certificates, notifications.
 const ExpensesPage = lazy(() => import('./pages/Expenses'));
@@ -289,6 +290,15 @@ export default function App() {
             element={
               <RequireAdmin>
                 <SettingsPage />
+              </RequireAdmin>
+            }
+          />
+          {/* Posters (2026-12-04, item 5): AI poster/ad page (admin only) */}
+          <Route
+            path="posters"
+            element={
+              <RequireAdmin>
+                <PostersPage />
               </RequireAdmin>
             }
           />

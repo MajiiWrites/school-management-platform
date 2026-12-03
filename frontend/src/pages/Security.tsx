@@ -22,9 +22,10 @@ import type { NotificationItem, PageResult } from '../lib/types';
 import { fmtDateTime } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner, Tabs, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
+import Tooltip from '../components/Tooltip';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load security settings. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load security settings.';
 }
 
 function formatBytes(n: number | null | undefined): string {
@@ -163,7 +164,7 @@ function TwoFactorTab() {
       setCopied(label);
       window.setTimeout(() => setCopied(''), 2000);
     } catch {
-      push('error', 'Could not copy — select the text and copy it manually.');
+      push('error', 'Couldn’t copy — select the text and copy it manually.');
     }
   };
 
@@ -179,8 +180,8 @@ function TwoFactorTab() {
               <p className="text-sm font-medium text-slate-800">Two-factor authentication is on for your account.</p>
             </div>
             <p className="text-sm text-slate-500">
-              Signing in now asks for a 6-digit code from your authenticator app after your password. If you lose the
-              authenticator, use “Forgot password” to recover the account, then set 2FA up again.
+              Sign-in asks for a 6-digit code after your password.
+              <Tooltip text="If you lose the authenticator, use “Forgot password” to recover the account, then set 2FA up again." />
             </p>
             <form
               onSubmit={(e) => {
@@ -205,8 +206,8 @@ function TwoFactorTab() {
               <p className="text-sm font-medium text-slate-800">Two-factor authentication is off.</p>
             </div>
             <p className="text-sm text-slate-500">
-              With 2FA on, signing in asks for a 6-digit code from an authenticator app (Google Authenticator, Authy,
-              1Password) after your password — so a stolen password alone cannot open your school.
+              6-digit code after your password.
+              <Tooltip text="With 2FA on, signing in asks for a 6-digit code from an authenticator app (Google Authenticator, Authy, 1Password) after your password — so a stolen password alone cannot open your school." />
             </p>
             {!setup ? (
               <Button onClick={startSetup} disabled={busy}>
@@ -359,8 +360,8 @@ function RolesTab() {
       <Card className="p-5">
         <h2 className="text-base font-semibold text-slate-900">Permission matrix</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Admin permissions cannot be changed. Principals are view-only by design. Clerk creates, updates and deletes
-          go to the approval queue instead of applying directly — an admin approves them first.
+          Who can do what.
+          <Tooltip text="Admin permissions cannot be changed. Principals are view-only by design. Clerk creates, updates and deletes go to the approval queue instead of applying directly — an admin approves them first." />
         </p>
         <div className="mt-4 overflow-x-auto">
           <table className="w-full min-w-[720px] text-sm">
@@ -407,8 +408,8 @@ function RolesTab() {
       <Card className="max-w-2xl p-5">
         <h2 className="text-base font-semibold text-slate-900">Create a Clerk account</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Clerks can view records and submit changes, but every create, update and delete goes to the Approval Queue
-          instead of applying directly — an admin approves it first.
+          Clerks submit changes for approval.
+          <Tooltip text="Clerks can view records and submit changes, but every create, update and delete goes to the Approval Queue instead of applying directly — an admin approves it first." />
         </p>
         <form
           onSubmit={(e) => {
@@ -613,9 +614,8 @@ function DataTab() {
       <Card className="max-w-2xl p-5">
         <h2 className="text-base font-semibold text-slate-900">Export all school data</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Downloads a JSON file with every table for this school — the same export the nightly backup writes. Parent
-          phone numbers are included decrypted: this is your own data, so store the file somewhere safe and never share
-          it. Your password is asked to confirm it is really you.
+          Downloads a JSON file with every table. Parent numbers are included decrypted — store it somewhere safe, never share it.
+          <Tooltip text="The export has the same contents as the nightly backup. Your password is asked to confirm it is really you." />
         </p>
         {exportError && <ErrorBanner message={exportError} onRetry={() => setConfirmExport(true)} />}
         <form
@@ -644,8 +644,8 @@ function DataTab() {
       <Card className="max-w-2xl p-5">
         <h2 className="text-base font-semibold text-slate-900">Request account deletion</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Filing a request only records it — nothing is deleted automatically. A person reviews the request and carries
-          out the deletion, then marks it completed. This protects the school from an accidental or malicious wipe.
+          Filing a request only records it.
+          <Tooltip text="Nothing is deleted automatically. A person reviews the request and carries out the deletion, then marks it completed. This protects the school from an accidental or malicious wipe." />
         </p>
         <form
           onSubmit={(e) => {
@@ -776,8 +776,8 @@ function LoginAlertsTab() {
       <Card className="p-5">
         <h2 className="text-base font-semibold text-slate-900">Login alerts</h2>
         <p className="mt-1 text-sm text-slate-500">
-          An alert is created whenever your account signs in from a different IP address than the last login. If you
-          see a login you do not recognise, change your password and turn on two-factor authentication.
+          Alerts for sign-ins from a new IP address.
+          <Tooltip text="An alert is created whenever your account signs in from a different IP address than the last login. If you see a login you do not recognise, change your password and turn on two-factor authentication." />
         </p>
         {alerts.length === 0 ? (
           <div className="mt-4">
@@ -858,10 +858,8 @@ function BackupsTab() {
       <Card className="max-w-2xl p-5">
         <h2 className="text-base font-semibold text-slate-900">Automatic nightly backup</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Every night at 02:00 UTC the server writes a full backup of this school (same contents as the manual export,
-          phones included) to the server and records it here. Honest limit: on the free hosting plan the server disk
-          does not survive a redeploy, so a nightly file alone is not a durable backup — download the manual export
-          from the Data &amp; privacy tab and keep it somewhere safe for the copy that must survive.
+          Nightly at 02:00 UTC. Download the manual export — server backups may not survive a redeploy.
+          <Tooltip text="Every night at 02:00 UTC the server writes a full backup of this school (same contents as the manual export, phones included) to the server and records it here. On the free hosting plan the server disk does not survive a redeploy, so a nightly file alone is not a durable backup — download the manual export from the Data & privacy tab and keep it somewhere safe for the copy that must survive." />
         </p>
         <div className="mt-4">
           <Button onClick={() => setConfirmRun(true)} disabled={busy}>

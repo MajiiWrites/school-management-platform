@@ -6,6 +6,7 @@ import { platformApi, type PlatformAdminRow, type PlatformLoginRow, type Platfor
 import { fmtDateTime } from '../../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, Spinner, inputCls, useToast } from '../../components/ui';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import Tooltip from '../../components/Tooltip';
 import { errText } from './shared';
 
 function asItems<T>(v: { items: T[] } | T[]): T[] {
@@ -170,8 +171,8 @@ export default function SecurityTab() {
       <section className="space-y-4">
         <h2 className="text-base font-semibold text-slate-900">Sessions</h2>
         <p className="text-sm text-slate-500">
-          Revoking a user&apos;s sessions signs them out at their next refresh. Access tokens expire within 15
-          minutes, so a revoked session can keep working for up to 15 minutes.
+          Revoking signs a user out at their next refresh.
+          <Tooltip text="Access tokens expire within 15 minutes, so a revoked session can keep working for up to 15 minutes." />
         </p>
         {sessionsError && <ErrorBanner message={sessionsError} onRetry={loadSessions} />}
         {sessionsLoading ? (

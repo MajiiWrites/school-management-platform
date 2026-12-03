@@ -28,7 +28,7 @@ function AuthShell({ title, sub, children }: { title: string; sub: string; child
 }
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not sign you in. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : "Couldn’t sign you in.";
 }
 
 /** Phase 1: shared "resend the verification email" control. Shows the
@@ -177,7 +177,7 @@ export function LoginPage() {
       {step === 'code' ? (
         <form onSubmit={submitCode} className="space-y-4">
           <p className="text-sm text-slate-500">
-            Your account uses two-factor authentication. Enter the 6-digit code from your authenticator app for {email.trim()}.
+            Enter the 6-digit code for {email.trim()}.
           </p>
           <Field label="Verification code">
             <input

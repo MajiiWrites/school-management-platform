@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { api, clearApiCache, ApiClientError } from '../lib/api';
 import type {
   AcademicSession,
@@ -15,31 +16,96 @@ import type {
 import { displayClass, fmtDate, fmtDateTime } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner, Tabs, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
+import Tooltip from '../components/Tooltip';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or save settings. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load or save settings.';
 }
 
 export default function SettingsPage() {
   const [tab, setTab] = useState('school');
+  const goTab = (key: string) => {
+    setTab(key);
+    document.getElementById('settings-tabs')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const goCard = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
   return (
     <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Settings</h1>
         <p className="text-sm text-slate-500">School settings, holidays, sessions, promotion and audit log. Admin only.</p>
       </div>
-      <Tabs
-        tabs={[
-          { key: 'school', label: 'School & SMS' },
-          { key: 'holidays', label: 'Holidays' },
-          { key: 'sessions', label: 'Sessions & promotion' },
-          { key: 'users', label: 'Clerk logins' },
-          { key: 'jobs', label: 'Scheduled jobs' },
-          { key: 'audit', label: 'Audit log' },
-        ]}
-        active={tab}
-        onChange={setTab}
-      />
+
+      {/* Section index (2026-12-04, item 7): every setting lives in ONE
+          place — this index links to the page or tab that owns it instead
+          of duplicating the logic here. */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <SectionCard title="School profile" line="Name, logo, address, phone, academic session.">
+          <SectionLink label="School & SMS" onClick={() => goTab('school')} />
+          <SectionLink label="Sessions & promotion" onClick={() => goTab('sessions')} />
+        </SectionCard>
+        <SectionCard title="Classes & teachers" line="Classes, sections and class-teacher assignment.">
+          <SectionLink label="Classes" to="/classes" />
+          <SectionLink label="Teachers" to="/teachers" />
+        </SectionCard>
+        <SectionCard title="Attendance" line="Class code, teacher attendance, and the lock that resets at 12:00 AM Pakistan time.">
+          <SectionLink label="Classes" to="/classes" />
+          <SectionLink label="School & SMS" onClick={() => goTab('school')} />
+        </SectionCard>
+        <SectionCard title="Fees" line="Fee structures, discounts and fee reminders.">
+          <SectionLink label="Fees" to="/fees" />
+          <SectionLink label="School & SMS" onClick={() => goTab('school')} />
+        </SectionCard>
+        <SectionCard title="Scholarship policy" line="Top students per group and the default percentage.">
+          <SectionLink label="Edit policy" onClick={() => goCard('scholarship-policy')} />
+          <SectionLink label="Scholarships" to="/fees" />
+        </SectionCard>
+        <SectionCard title="SMS" line="Connected SIM, templates and approval.">
+          <SectionLink label="School & SMS" onClick={() => goTab('school')} />
+          <SectionLink label="Messages" to="/messages" />
+        </SectionCard>
+        <SectionCard title="Results" line="Exam types, grading scales and pass marks.">
+          <SectionLink label="Exams" to="/exams" />
+        </SectionCard>
+        <SectionCard title="AI / Poster" line="Gemini status and posters.">
+          <SectionLink label="AI status" onClick={() => goCard('ai-poster')} />
+          <SectionLink label="Posters" to="/posters" />
+        </SectionCard>
+        <SectionCard title="Users & roles" line="Clerk logins and permissions.">
+          <SectionLink label="Clerk logins" onClick={() => goTab('users')} />
+          <SectionLink label="Security & roles" to="/security" />
+        </SectionCard>
+        <SectionCard title="Notifications" line="Notification centre.">
+          <SectionLink label="Notifications" to="/notifications" />
+        </SectionCard>
+        <SectionCard title="Data" line="Backup, export and recycle bin.">
+          <SectionLink label="Recycle bin" to="/recycle-bin" />
+          <SectionLink label="Security & export" to="/security" />
+        </SectionCard>
+        <SectionCard title="Account" line="Language and sign-out. Email and password can't be changed here yet.">
+          <SectionLink label="School & SMS" onClick={() => goTab('school')} />
+        </SectionCard>
+      </div>
+
+      <ScholarshipPolicyCard />
+      <AiPosterCard />
+
+      <div id="settings-tabs">
+        <Tabs
+          tabs={[
+            { key: 'school', label: 'School & SMS' },
+            { key: 'holidays', label: 'Holidays' },
+            { key: 'sessions', label: 'Sessions & promotion' },
+            { key: 'users', label: 'Clerk logins' },
+            { key: 'jobs', label: 'Scheduled jobs' },
+            { key: 'audit', label: 'Audit log' },
+          ]}
+          active={tab}
+          onChange={setTab}
+        />
+      </div>
       {tab === 'school' && <SchoolSettingsTab />}
       {tab === 'holidays' && <HolidaysTab />}
       {tab === 'sessions' && <SessionsTab />}
@@ -47,6 +113,176 @@ export default function SettingsPage() {
       {tab === 'jobs' && <JobsTab />}
       {tab === 'audit' && <AuditTab />}
     </div>
+  );
+}
+
+function SectionCard({ title, line, children }: { title: string; line: string; children: ReactNode }) {
+  return (
+    <Card className="p-4">
+      <h2 className="font-semibold text-slate-900">{title}</h2>
+      <p className="mt-1 text-sm text-slate-500">{line}</p>
+      <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1">{children}</p>
+    </Card>
+  );
+}
+
+function SectionLink({ label, to, onClick }: { label: string; to?: string; onClick?: () => void }) {
+  const cls = 'text-sm font-medium text-brand-700 hover:underline';
+  if (to) {
+    return (
+      <Link className={cls} to={to}>
+        {label} →
+      </Link>
+    );
+  }
+  return (
+    <button type="button" className={cls} onClick={onClick}>
+      {label} →
+    </button>
+  );
+}
+
+/* ---------- Scholarship policy (2026-12-04, item 4/7e) ---------- */
+
+/** The auto-list policy for Fees > Scholarships: the only genuinely new
+ * settings in this round. Stored as settings keys (PATCH /settings);
+ * changing the default does not change existing awards. */
+function ScholarshipPolicyCard() {
+  const { push } = useToast();
+  const [s, setS] = useState<SchoolSettings | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    api<SchoolSettings>('/settings')
+      .then(setS)
+      .catch((e) => setError(errText(e)));
+  }, []);
+
+  const save = async () => {
+    if (!s) return;
+    setBusy(true);
+    try {
+      const updated = await api<SchoolSettings>('/settings', {
+        method: 'PATCH',
+        body: {
+          scholarship_enabled: s.scholarship_enabled ?? true,
+          scholarship_top_n_3_5: s.scholarship_top_n_3_5 ?? 3,
+          scholarship_top_n_6_10: s.scholarship_top_n_6_10 ?? 3,
+          scholarship_default_pct: s.scholarship_default_pct ?? 50,
+        },
+      });
+      setS(updated);
+      push('success', 'Scholarship policy saved.');
+    } catch (e) {
+      push('error', errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card className="p-4">
+      <div id="scholarship-policy">
+        <h2 className="font-semibold text-slate-900">Scholarship policy</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          After mid-term or annual results are saved, the top students are listed under Fees &gt; Scholarships. New awards use the default percentage below.
+        </p>
+      </div>
+      {error && <ErrorBanner message={error} />}
+      {s && (
+        <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={s.scholarship_enabled ?? true} onChange={(e) => setS({ ...s, scholarship_enabled: e.target.checked })} />
+            Auto-list top students
+          </label>
+          <Field label="Top students, classes 3–5">
+            <input
+              className={inputCls}
+              type="number"
+              min={1}
+              max={10}
+              value={s.scholarship_top_n_3_5 ?? 3}
+              onChange={(e) => setS({ ...s, scholarship_top_n_3_5: Number(e.target.value) })}
+            />
+          </Field>
+          <Field label="Top students, classes 6–10">
+            <input
+              className={inputCls}
+              type="number"
+              min={1}
+              max={10}
+              value={s.scholarship_top_n_6_10 ?? 3}
+              onChange={(e) => setS({ ...s, scholarship_top_n_6_10: Number(e.target.value) })}
+            />
+          </Field>
+          <Field label="Default percent">
+            <input
+              className={inputCls}
+              type="number"
+              min={0}
+              max={100}
+              value={s.scholarship_default_pct ?? 50}
+              onChange={(e) => setS({ ...s, scholarship_default_pct: Number(e.target.value) })}
+            />
+          </Field>
+        </div>
+      )}
+      <div className="mt-4">
+        <Button onClick={() => void save()} disabled={busy || !s}>
+          {busy ? 'Saving…' : 'Save policy'}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/* ---------- AI / Poster status (2026-12-04, item 5/7h) ---------- */
+
+/** Gemini status ONLY: the key lives in the server settings (Render env)
+ * and is never stored in the app, never shown, and never accepted as
+ * input here. `gemini_configured` is a derived boolean on GET /settings. */
+function AiPosterCard() {
+  const [s, setS] = useState<SchoolSettings | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    api<SchoolSettings>('/settings')
+      .then(setS)
+      .catch((e) => setError(errText(e)));
+  }, []);
+
+  const configured = s?.gemini_configured === true;
+  return (
+    <Card className="p-4">
+      <div id="ai-poster">
+        <h2 className="font-semibold text-slate-900">AI / Poster</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Posters are made on this site. AI polish needs the Gemini key, which is set in the server settings — it is never stored in the app and never shown here.
+        </p>
+      </div>
+      {error && <ErrorBanner message={error} />}
+      <p className="mt-3 flex items-center gap-2 text-sm">
+        Gemini key:{' '}
+        {s === null ? (
+          <span className="text-slate-500">Checking…</span>
+        ) : configured ? (
+          <Badge tone="green">Connected</Badge>
+        ) : (
+          <Badge tone="amber">Not connected</Badge>
+        )}
+      </p>
+      {!configured && s !== null && (
+        <p className="mt-1 text-sm text-slate-500">
+          Add GEMINI_API_KEY in the server settings (Render). Posters still work without it — only AI polish needs the key.
+        </p>
+      )}
+      <p className="mt-3">
+        <Link className="text-sm font-medium text-brand-700 hover:underline" to="/posters">
+          Open posters →
+        </Link>
+      </p>
+    </Card>
   );
 }
 
@@ -63,7 +299,7 @@ function SchoolSettingsTab() {
   useEffect(() => {
     api<SchoolSettings>('/settings')
       .then(setS)
-      .catch(() => setError('Could not load settings.'))
+      .catch(() => setError('Couldn’t load settings.'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -102,7 +338,7 @@ function SchoolSettingsTab() {
     <Card className="max-w-2xl p-5">
       {error && <ErrorBanner message={error} />}
       <form onSubmit={save} className="space-y-4" autoComplete="off">
-        <Field label="Teacher reminder time" hint="Classes with no attendance by this time get a reminder. Never on Sundays or holidays.">
+        <Field label="Teacher reminder time" tooltip="Classes with no attendance by this time get a reminder. Never on Sundays or holidays.">
           <input className={inputCls} type="time" value={s.teacher_reminder_time} onChange={(e) => setS({ ...s, teacher_reminder_time: e.target.value })} autoComplete="off" />
         </Field>
         <Field label="SMS provider">
@@ -125,7 +361,7 @@ function SchoolSettingsTab() {
           <input type="checkbox" checked={s.fee_require_approval} onChange={(e) => setS({ ...s, fee_require_approval: e.target.checked })} />
           Require admin approval before fee reminders are sent
         </label>
-        <Field label="Fee follow-up day (optional)" hint="Send a second reminder on this day of the month, e.g. 10. Leave blank to disable.">
+        <Field label="Fee follow-up day (optional)" tooltip="Send a second reminder on this day of the month, e.g. 10. Leave blank to disable.">
           <input
             className={inputCls}
             type="number"
@@ -226,7 +462,7 @@ function SchoolSettingsTab() {
             ) : null}
           </div>
         </Field>
-        <Field label="Language" hint="Changes the navigation labels (English / اردو). Forms and reports stay in English for now.">
+        <Field label="Language" tooltip="Changes the navigation labels (English / اردو). Forms and reports stay in English for now.">
           <select className={inputCls} value={s.language ?? 'en'} onChange={(e) => setS({ ...s, language: e.target.value as 'en' | 'ur' })}>
             <option value="en">English</option>
             <option value="ur">Urdu (اردو)</option>
@@ -236,7 +472,7 @@ function SchoolSettingsTab() {
           Message templates (SMS wording) live under <a className="font-medium text-brand-700 hover:underline" href="/messages">Messages → Templates</a>.
         </p>
         {/* 6D: idle/session timeout — enforced on refresh-token use; the frontend warns 2 min before. */}
-        <Field label="Session timeout (minutes)" hint="Sign inactive sessions out after this long. 15–1440 minutes; default 120. A warning appears 2 minutes before sign-out.">
+        <Field label="Session timeout (minutes)" tooltip="Sign inactive sessions out after this long. 15–1440 minutes; default 120. A warning appears 2 minutes before sign-out.">
           <input
             className={inputCls}
             type="number"
@@ -285,7 +521,7 @@ function SenderNumberSection() {
         setS(d);
         setNumber(d.sender_number ?? '');
       })
-      .catch(() => setError('Could not load the sender number.'))
+      .catch(() => setError('Couldn’t load the sender number.'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -299,7 +535,7 @@ function SenderNumberSection() {
       });
       setS(d);
       setNumber(d.sender_number ?? '');
-      push('success', 'Sender number saved — it is shown as the school\u2019s sending number. Messages themselves still go out through the linked companion phone\u2019s SIM.');
+      push('success', 'Sender number saved.');
     } catch (err) {
       push('error', errText(err));
     } finally {
@@ -314,11 +550,11 @@ function SenderNumberSection() {
       <h2 className="text-base font-semibold">SMS sender number</h2>
       {error && <ErrorBanner message={error} />}
       <p className="mt-1 text-sm text-slate-500">
-        The number shown to parents as the school&apos;s sending number. It is a label only — messages go out
-        through the linked companion phone&apos;s SIM, or from your own phone with Approve &amp; SMS.
+        SMS sender number — a label only.
+        <Tooltip text="The number shown to parents as the school's sending number. It is a label only — messages go out through the linked companion phone's SIM, or from your own phone with Approve & SMS." />
         {s?.device_name
-          ? ` Companion phone linked: ${s.device_name} (SIM ${s.device_online ? 'online' : 'offline'}) — messages go out through that phone's SIM.`
-          : ' No companion phone is linked yet — approved messages wait in the queue until one is linked.'}
+          ? ` Companion phone linked: ${s.device_name} (SIM ${s.device_online ? 'online' : 'offline'}).`
+          : ' No companion phone is linked yet.'}
       </p>
       <div className="mt-3 flex flex-wrap items-end gap-3">
         <Field label="Sender number" hint="A valid Pakistani mobile number, e.g. 03001234567. Leave blank to clear it.">
@@ -358,7 +594,7 @@ function HolidaysTab() {
     setLoading(true);
     api<PageResult<Holiday>>('/holidays?limit=100')
       .then((d) => setHolidays(d.items))
-      .catch(() => setError('Could not load holidays.'))
+      .catch(() => setError('Couldn’t load holidays.'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -396,7 +632,8 @@ function HolidaysTab() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-slate-500">
-        Sundays are always non-school days. Add other holidays here — no attendance reminders or messages are sent on these dates.
+        Sundays are always non-school days.
+        <Tooltip text="Add other holidays here — no attendance reminders or messages are sent on these dates." />
       </p>
       {error && <ErrorBanner message={error} onRetry={load} />}
       <Card className="p-5">
@@ -476,7 +713,7 @@ function SessionsTab() {
         setSessions(ss.items);
         setClasses(cc.items);
       })
-      .catch(() => setError('Could not load sessions.'))
+      .catch(() => setError('Couldn’t load sessions.'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -639,7 +876,7 @@ function UsersTab() {
     setLoading(true);
     api<PageResult<{ id: string; email: string; role: string }>>('/users')
       .then((d) => setUsers(d.items))
-      .catch(() => setError('Could not load users.'))
+      .catch(() => setError('Couldn’t load users.'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -740,7 +977,7 @@ function JobsTab() {
   useEffect(() => {
     api<JobStatus>('/jobs/status')
       .then(setJobs)
-      .catch(() => setError('Could not load job status.'))
+      .catch(() => setError('Couldn’t load job status.'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -765,8 +1002,8 @@ function JobsTab() {
     <Card className="p-5">
       <h2 className="text-base font-semibold">Scheduled jobs</h2>
       <p className="mt-1 text-sm text-slate-500">
-        These run on the server (node-cron). Fee reminders skip Sundays and holidays; paid students are never reminded.
-        Last-run state resets when the server restarts.
+        Scheduled jobs.
+        <Tooltip text="Fee reminders skip Sundays and holidays; paid students are never reminded. Last-run state resets when the server restarts." />
       </p>
       {entries.length === 0 ? (
         <div className="mt-4">
@@ -809,7 +1046,7 @@ function AuditTab() {
     setLoading(true);
     api<PageResult<AuditLog>>(`/audit-logs?limit=100${action ? `&action=${encodeURIComponent(action)}` : ''}`)
       .then((d) => setLogs(d.items))
-      .catch(() => setError('Could not load audit log.'))
+      .catch(() => setError('Couldn’t load audit log.'))
       .finally(() => setLoading(false));
   }, [action]);
 

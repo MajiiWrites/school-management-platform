@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { platformApi, type PlatformBackups } from '../../lib/platform';
 import { fmtDateTime } from '../../lib/utils';
 import { Card, EmptyState, ErrorBanner, Spinner } from '../../components/ui';
+import Tooltip from '../../components/Tooltip';
 import { errText } from './shared';
 
 function fmtBytes(n: number | null | undefined): string {
@@ -55,9 +56,8 @@ export default function BackupsTab() {
           <p className="mt-2 text-sm text-slate-600">No backups recorded yet</p>
         )}
         <p className="mt-3 text-sm text-slate-500">
-          Total backups recorded: {data.total}. Render&apos;s local disk is ephemeral — a backup stored only on
-          the server can disappear on redeploy or restart. The durable copy is the manual export: open a school in
-          the Data tab and use “Full JSON export”.
+          Total backups recorded: {data.total}. Server backups can disappear on redeploy — the durable copy is the manual export.
+          <Tooltip text="Render's local disk is ephemeral — a backup stored only on the server can disappear on redeploy or restart. The durable copy is the manual export: open a school in the Data tab and use “Full JSON export”." />
         </p>
       </Card>
 

@@ -10,9 +10,10 @@ import type { ClassItem, PageResult, PayrollSummaryItem, SalarySlipData, StaffAs
 import { currentMonth, displayClass, fmtPKR, monthName } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Modal, Spinner, Tabs, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
+import Tooltip from '../components/Tooltip';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or save staff records. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load or save staff records.';
 }
 
 const STATUS_LABEL: Record<string, string> = { paid: 'Paid', partial: 'Partially Paid', unpaid: 'Unpaid' };
@@ -51,7 +52,7 @@ export default function StaffPage() {
         setPayroll(pp.items);
         setError('');
       })
-      .catch(() => setError('Could not load staff.'))
+      .catch(() => setError('Couldn’t load staff.'))
       .finally(() => setLoading(false));
   }, [roleFilter, month]);
 
@@ -288,7 +289,9 @@ export default function StaffPage() {
 
           <Card className="p-5">
             <h2 className="text-base font-semibold">Record a payment — {monthName(month)}</h2>
-            <p className="mt-1 text-sm text-slate-500">One payment is just a staff member, the month, and the amount. Record it in parts if you like — partial payments add up, and the status updates automatically.</p>
+            <p className="mt-1 text-sm text-slate-500">One payment is just a staff member, the month, and the amount.
+              <Tooltip text="Record it in parts if you like — partial payments add up, and the status updates automatically." />
+            </p>
             <form onSubmit={recordPayment} autoComplete="off" className="mt-3 grid gap-3 sm:grid-cols-3">
               <Field label="Staff member">
                 <select className={inputCls} value={payForm.staff_id} onChange={(e) => setPayForm({ ...payForm, staff_id: e.target.value })} required>

@@ -9,7 +9,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import { useLanguage } from '../lib/i18n';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or save expenses. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load or save expenses.';
 }
 
 interface Expense {
@@ -57,7 +57,7 @@ export default function ExpensesPage() {
         setSummary(s);
         setError('');
       })
-      .catch(() => setError('Could not load expenses.'))
+      .catch(() => setError('Couldn’t load expenses.'))
       .finally(() => setLoading(false));
   }, [month]);
 

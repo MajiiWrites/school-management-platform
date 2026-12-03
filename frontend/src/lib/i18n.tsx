@@ -38,6 +38,8 @@ const NAV_LABELS: Record<string, { en: string; ur: string }> = {
   teachers: { en: 'Teachers', ur: 'اساتذہ' },
   // P8-TOUR: Help page nav label.
   help: { en: 'Help', ur: 'مدد' },
+  // Posters (2026-12-04): AI poster / ad page — non-main nav entry.
+  posters: { en: 'Posters', ur: 'پوسٹر' },
   security: { en: 'Security', ur: 'سیکیورٹی' },
   approvals: { en: 'Approval Queue', ur: 'منظوری کی قطار' },
   // D1: Recycle Bin + Change History nav labels.

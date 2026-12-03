@@ -8,9 +8,12 @@ import { displayClass, normalizePkPhone } from '../lib/utils';
 import { Badge, Button, EmptyState, Field, inputCls, Modal, Pager, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 import LiveSearchInput, { HighlightedText } from '../components/LiveSearchInput';
+import StudentAvatar, { invalidateStudentPhoto } from '../components/StudentAvatar';
+import StudentPhotoInput from '../components/StudentPhotoInput';
+import Tooltip from '../components/Tooltip';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load or save student records. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : 'Couldn’t load or save student records.';
 }
 
 /** The API used to mask phone numbers (+92 3XX XXXX123). A masked value
@@ -414,15 +417,26 @@ export default function StudentsPanel({
                 <tr key={s.id} className="hover:bg-slate-50">
                   <td className="px-4 py-2.5 font-medium">{s.roll_no ?? '—'}</td>
                   <td className="px-4 py-2.5">
-                    <span className="font-medium text-slate-900">
-                      <HighlightedText text={s.name} query={search} />
-                    </span>
-                    {s.name_ur ? <span className="urdu ml-2 text-slate-500">{s.name_ur}</span> : null}
-                    {s.admission_no ? (
-                      <span className="block text-xs text-slate-500">
-                        <HighlightedText text={s.admission_no} query={search} />
+                    <span className="flex items-center gap-2.5">
+                      {s.has_photo ? (
+                        <StudentAvatar studentId={s.id} name={s.name} />
+                      ) : (
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-semibold text-slate-500" aria-hidden>
+                          {s.name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?'}
+                        </span>
+                      )}
+                      <span>
+                        <span className="font-medium text-slate-900">
+                          <HighlightedText text={s.name} query={search} />
+                        </span>
+                        {s.name_ur ? <span className="urdu ml-2 text-slate-500">{s.name_ur}</span> : null}
+                        {s.admission_no ? (
+                          <span className="block text-xs text-slate-500">
+                            <HighlightedText text={s.admission_no} query={search} />
+                          </span>
+                        ) : null}
                       </span>
-                    ) : null}
+                    </span>
                   </td>
                   <td className="px-4 py-2.5">{statusBadge(s) ?? <span className="text-xs text-slate-500">Active</span>}</td>
                   <td className="px-4 py-2.5">
@@ -654,7 +668,8 @@ export default function StudentsPanel({
               </select>
             </Field>
             <p className="text-sm text-slate-500">
-              The student keeps their roll number if it is free in the new class, otherwise the move is blocked and you will see the reason.
+              Roll number kept if free.
+              <Tooltip text="The student keeps their roll number if it is free in the new class, otherwise the move is blocked and you will see the reason." />
             </p>
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setMoving(null)}>Cancel</Button>
@@ -723,6 +738,26 @@ function StudentForm({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  // Student photo (2026-12-04, item 6): tri-state — undefined means
+  // unchanged, a string is a new compressed photo, null removes it.
+  const [photo, setPhoto] = useState<string | null | undefined>(undefined);
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  // The list shape carries only has_photo; fetch the single-student
+  // shape once so the form can show the stored photo while editing.
+  useEffect(() => {
+    if (!initial?.has_photo) return;
+    let cancelled = false;
+    api<Student>(`/students/${initial.id}`)
+      .then((s) => {
+        if (!cancelled) setPhotoPreview(s.photo_url ?? null);
+      })
+      .catch(() => {
+        /* preview stays empty — the photo itself is unaffected */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initial?.id, initial?.has_photo]);
   // Exact-duplicate warning (2026-12-03): same name + same parent name +
   // same parent number already enrolled somewhere in this school. The
   // admin sees this pop and chooses: go back, or add anyway.
@@ -759,12 +794,12 @@ function StudentForm({
     setError('');
     const phone = parentPhone.trim();
     if (phone && !isMaskedPhone(phone) && !normalizePkPhone(phone)) {
-      setError('Parent phone looks invalid — use a Pakistani mobile like 03001234567.');
+      setError('Invalid Pakistani mobile.');
       return;
     }
     const phone2 = parent2Phone.trim();
     if (phone2 && !isMaskedPhone(phone2) && !normalizePkPhone(phone2)) {
-      setError('Second parent phone looks invalid — use a Pakistani mobile like 03001234567.');
+      setError('Invalid second number.');
       return;
     }
     if (gender && !['male', 'female', 'other'].includes(gender)) {
@@ -772,7 +807,7 @@ function StudentForm({
       return;
     }
     if (parentEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(parentEmail.trim())) {
-      setError('Parent email looks invalid — use an address like father@example.com.');
+      setError('Invalid email.');
       return;
     }
     if (!allowDuplicate && (await checkDuplicate())) {
@@ -807,6 +842,7 @@ function StudentForm({
         parent2_opt_out: parent2OptOut,
         allow_exact_duplicate: allowDuplicate || undefined,
       };
+      if (photo !== undefined) body.photo_url = photo ?? '';
       if (initial) body.status = status;
       let saved: Student;
       if (initial) {
@@ -814,6 +850,7 @@ function StudentForm({
       } else {
         saved = await api<Student>(`/classes/${classId}/students`, { method: 'POST', body });
       }
+      if (photo !== undefined) invalidateStudentPhoto(saved.id);
       onSaved(saved);
     } catch (err) {
       // Server-side exact-duplicate guard (e.g. the pre-check raced a
@@ -844,6 +881,7 @@ function StudentForm({
             <input className={inputCls} type="number" min={1} value={rollNo} onChange={(e) => setRollNo(e.target.value)} placeholder="1" autoComplete="off" />
           </Field>
         </div>
+        <StudentPhotoInput value={photo} previewSrc={photoPreview ?? undefined} onChange={setPhoto} />
         <Field label="Name in Urdu (optional)">
           <input className={`${inputCls} urdu`} dir="rtl" value={nameUr} onChange={(e) => setNameUr(e.target.value)} placeholder="احمد رضا" autoComplete="off" />
         </Field>
@@ -880,10 +918,10 @@ function StudentForm({
         <Field label="Parent name in Urdu (optional)">
           <input className={`${inputCls} urdu`} dir="rtl" value={parentNameUr} onChange={(e) => setParentNameUr(e.target.value)} placeholder="والد کا نام" autoComplete="off" />
         </Field>
-        <Field label="Parent phone" hint="Pakistan mobile — 0300…, +92…, or 92…. Masked numbers are left unchanged.">
+        <Field label="Parent phone" hint="Pakistan mobile — 0300…, +92…, or 92…." tooltip="Masked numbers are left unchanged.">
           <input className={inputCls} type="tel" value={parentPhone} onChange={(e) => setParentPhone(e.target.value)} placeholder="03001234567" autoComplete="off" />
         </Field>
-        <Field label="Parent email (optional)" hint="Used to email messages when you don't type an address per send.">
+        <Field label="Parent email (optional)" tooltip="Used to email messages when you don't type an address per send.">
           <input className={inputCls} type="email" value={parentEmail} onChange={(e) => setParentEmail(e.target.value)} placeholder="father@example.com" autoComplete="off" />
         </Field>
         <label className="flex items-center gap-2 text-sm text-slate-700">

@@ -11,7 +11,7 @@ import WhatsAppSendPanel, { type WhatsAppLinkItem } from '../components/WhatsApp
 import SmsSendPanel, { type SmsLinkItem } from '../components/SmsSendPanel';
 
 function errText(e: unknown): string {
-  return e instanceof ApiClientError ? e.message : 'Could not load messages. Please check your connection and try again.';
+  return e instanceof ApiClientError ? e.message : "Couldn’t load messages.";
 }
 
 /** Log rows carry two fields the shared type does not declare yet
@@ -94,7 +94,7 @@ export default function MessagesPage() {
         setLogTotal(l.total ?? 0);
         setLogPages(l.pages ?? 1);
       })
-      .catch(() => setError('Could not load the delivery log.'));
+      .catch(() => setError('Couldn’t load the delivery log.'));
   }, [logType, logClass, logFilter, logPage]);
 
   const load = useCallback(() => {
@@ -112,7 +112,7 @@ export default function MessagesPage() {
         setClasses(c.items ?? []);
         setError('');
       })
-      .catch(() => setError('Could not load messages.'))
+      .catch(() => setError('Couldn’t load messages.'))
       .finally(() => setLoading(false));
     loadLog();
   }, [loadLog]);
@@ -286,9 +286,8 @@ export default function MessagesPage() {
         {/* Messaging Center: the companion app is legacy — WhatsApp is now
             the default. The device/SIM path stays for schools already set up. */}
         <p className="mt-2 text-xs text-slate-500">
-          Companion app (legacy): the Android app is no longer needed — WhatsApp and the SMS app (your
-          phone&apos;s Messages app, sending from your SIM) are now the default ways to send. Schools with
-          a linked device can keep using it for SMS.
+          Companion app (legacy).
+          <Tooltip text="The Android app is no longer needed — WhatsApp and the SMS app (your phone's Messages app, sending from your SIM) are now the default ways to send. Schools with a linked device can keep using it for SMS." />
         </p>
       </Card>
 
@@ -336,7 +335,6 @@ export default function MessagesPage() {
           <p className="text-sm text-slate-500">
             Every message has a dedupe key
             <Tooltip text="Dedupe means 'remove duplicates'. The key is a unique label for one message to one parent — the system uses it to make sure the same message is never sent twice to the same parent, even if it is approved twice." />
-            {' '}— the same message is never sent twice to the same parent.
           </p>
           <div className="flex flex-wrap gap-2">
             <select className={inputCls + ' w-auto'} value={logFilter} onChange={(e) => { setLogFilter(e.target.value as typeof logFilter); setLogPage(1); }} autoComplete="off">

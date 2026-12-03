@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from 'react';
  * Usage:
  *   <p>Arrears <Tooltip text="Unpaid fee from earlier months." /></p>
  */
-export default function Tooltip({ text, label }: { text: string; label?: string }) {
+export default function Tooltip({ text, label, align }: { text: string; label?: string; align?: 'left' | 'right' }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
 
@@ -46,7 +46,7 @@ export default function Tooltip({ text, label }: { text: string; label?: string 
         ?
       </button>
       {open && (
-        <span className="absolute left-0 top-full z-30 mt-1 w-64 max-w-[80vw] rounded-lg border border-slate-200 bg-white p-3 text-left text-xs font-normal leading-relaxed text-slate-700 shadow-lg">
+        <span className={`absolute top-full z-30 mt-1 w-64 max-w-[80vw] rounded-lg border border-slate-200 bg-white p-3 text-left text-xs font-normal leading-relaxed text-slate-700 shadow-lg ${align === 'right' ? 'right-0' : 'left-0'}`}>
           {text}
         </span>
       )}
