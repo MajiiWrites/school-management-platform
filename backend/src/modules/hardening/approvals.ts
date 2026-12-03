@@ -220,6 +220,12 @@ export async function applyApproval(db: Db, schoolId: string, req: any, adminId:
   if (entity === 'fee_record' && actionType === 'update') {
     const studentId = payload.student_id as string;
     if (!studentId) throw ApiError.validation('payload.student_id is required for fee pay');
+    // Advance payment (2026-12-04): clerk-queued pay-advance payloads
+    // carry advance:true and replay through the allocator, not payFee.
+    if ((payload as any).advance === true) {
+      const result = await feesSvc.allocateAdvancePayment(db, schoolId, studentId, payload as any, adminId);
+      return { receipt_no: result.receipt_no, payment_group_id: result.payment_group_id };
+    }
     const receipt = await feesSvc.payFee(db, schoolId, studentId, payload as any, adminId);
     return { receipt_no: receipt.receipt_no };
   }

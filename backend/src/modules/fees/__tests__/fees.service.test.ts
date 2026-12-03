@@ -4,9 +4,11 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import type { Db } from '../../../lib/db';
 import {
+  allocateAdvancePayment,
   computeFeeStatus,
   createFeeStructure,
   deleteFeeStructure,
+  getAdvanceReceipt,
   getReceiptByNo,
   listFees,
   monthlyFeeReport,
@@ -365,5 +367,146 @@ describe('mid-month fee structure backfill (R2-F)', () => {
     expect(novRecords(db, studentIds)).toHaveLength(2);
     const again = await rolloverMonth(db, 'school-demo', '2026-11');
     expect(again.created).toBe(0);
+  });
+});
+
+describe('allocateAdvancePayment (2026-12-04)', () => {
+  function advanceDb(): { db: Db; fake: FakeDb; schoolId: string } {
+    // Fixed Nov-2026 clock: allocation createdAt stamps must sit in the
+    // anchor month, as in production (getAdvanceReceipt reconstructs
+    // the anchor month from the first allocation's timestamp).
+    const fake = new FakeDb(() => new Date('2026-11-15T12:00:00Z'));
+    seedDemo(fake);
+    return { db: fake as unknown as Db, fake, schoolId: 'school-demo' };
+  }
+
+  it('covers the anchor month plus future months, creating future records with arrears 0', async () => {
+    const { db, fake } = advanceDb();
+    await rolloverMonth(db, 'school-demo', '2026-11');
+    const result = await allocateAdvancePayment(db, 'school-demo', 'stu-1', { month: '2026-11', amount_paid: 7500, payment_method: 'cash' }, 'admin-1');
+    expect(result.months.map((m) => m.month)).toEqual(['2026-11', '2026-12', '2027-01']);
+    expect(result.months.map((m) => m.status)).toEqual(['paid', 'advance', 'advance']);
+    expect(result.months.map((m) => m.amount_paid)).toEqual([2500, 2500, 2500]);
+    expect(result.months[0].receipt_no).toBe('demo-public-202611-001');
+    expect(result.months[1].receipt_no).toBe('demo-public-202612-001');
+    expect(result.months[2].receipt_no).toBe('demo-public-202701-001');
+    expect(result.total_amount).toBe(7500);
+    // One allocation row per month, grouped.
+    expect(fake.feePaymentAllocation.rows).toHaveLength(3);
+    expect(new Set(fake.feePaymentAllocation.rows.map((r) => r.paymentGroupId)).size).toBe(1);
+    expect(fake.feePaymentAllocation.rows[0].paymentGroupId).toBe(result.payment_group_id);
+    // Future records exist, never re-fold arrears, GENERATED status paid.
+    const dec = fake.feeRecord.rows.find((r) => r.studentId === 'stu-1' && r.month === '2026-12');
+    expect(dec).toBeDefined();
+    expect(dec!.arrears).toBe(0);
+    expect(dec!.amountDue).toBe(2500);
+    expect(dec!.amountPaid).toBe(2500);
+    expect(dec!.status).toBe('paid');
+    const jan = fake.feeRecord.rows.find((r) => r.studentId === 'stu-1' && r.month === '2027-01');
+    expect(jan).toBeDefined();
+    expect(jan!.arrears).toBe(0);
+  });
+
+  it('pays the oldest unpaid dues first', async () => {
+    const { db, fake } = advanceDb();
+    await rolloverMonth(db, 'school-demo', '2026-10');
+    await payFee(db, 'school-demo', 'stu-1', { month: '2026-10', amount_paid: 1000 }, 'admin-1'); // Oct balance 1500 left
+    // November record seeded directly (arrears 0): the allocator must
+    // still take October's balance before November's, whatever the
+    // stored rows look like.
+    fake.feeRecord.create({
+      data: { schoolId: 'school-demo', studentId: 'stu-1', month: '2026-11', amountDue: 2500, amountPaid: 0, discount: 0, arrears: 0, scholarshipDiscount: 0 },
+    });
+    const result = await allocateAdvancePayment(db, 'school-demo', 'stu-1', { month: '2026-11', amount_paid: 4000 }, 'admin-1');
+    expect(result.months.map((m) => m.month)).toEqual(['2026-10', '2026-11']);
+    expect(result.months.map((m) => m.amount_paid)).toEqual([1500, 2500]);
+    expect(result.months.every((m) => m.status === 'paid')).toBe(true);
+  });
+
+  it('marks the last month Partial when the amount runs out mid-month', async () => {
+    const { db, fake } = advanceDb();
+    await rolloverMonth(db, 'school-demo', '2026-11');
+    const result = await allocateAdvancePayment(db, 'school-demo', 'stu-1', { month: '2026-11', amount_paid: 3000 }, 'admin-1');
+    expect(result.months.map((m) => m.month)).toEqual(['2026-11', '2026-12']);
+    expect(result.months[0].status).toBe('paid');
+    expect(result.months[1].status).toBe('partial');
+    expect(result.months[1].amount_paid).toBe(500);
+    expect(result.months[1].balance).toBe(2000);
+    expect(result.months[1].stored_status).toBe('partial');
+    const dec = fake.feeRecord.rows.find((r) => r.studentId === 'stu-1' && r.month === '2026-12');
+    expect(dec!.status).toBe('partial');
+  });
+
+  it('creates the anchor record on the fly when rollover has not run', async () => {
+    const { db, fake } = advanceDb();
+    const result = await allocateAdvancePayment(db, 'school-demo', 'stu-5', { month: '2026-11', amount_paid: 5000 }, 'admin-1');
+    expect(result.months.map((m) => m.month)).toEqual(['2026-11', '2026-12']);
+    expect(fake.feeRecord.rows.filter((r) => r.studentId === 'stu-5')).toHaveLength(2);
+  });
+
+  it('applies the discount to the first month only', async () => {
+    const { db } = advanceDb();
+    await rolloverMonth(db, 'school-demo', '2026-10');
+    const result = await allocateAdvancePayment(db, 'school-demo', 'stu-1', { month: '2026-10', amount_paid: 2000, discount: 500 }, 'admin-1');
+    expect(result.months).toHaveLength(1);
+    expect(result.months[0].status).toBe('paid');
+    expect(result.months[0].discount).toBe(500);
+    expect(result.total_discount).toBe(500);
+  });
+
+  it('rejects a discount larger than the first month balance', async () => {
+    const { db, fake } = advanceDb();
+    await rolloverMonth(db, 'school-demo', '2026-10');
+    await expect(
+      allocateAdvancePayment(db, 'school-demo', 'stu-1', { month: '2026-10', amount_paid: 100, discount: 3000 }, 'admin-1'),
+    ).rejects.toThrow('Discount exceeds');
+    expect(fake.feePaymentAllocation.rows).toHaveLength(0);
+  });
+
+  it('rejects the whole payment when a future month has no structure — nothing is written', async () => {
+    const { db, fake } = advanceDb();
+    // Class with no fee structure at all.
+    fake.class.create({ data: { id: 'class-ns', schoolId: 'school-demo', name: '9', section: 'A', teacherName: 'X' } });
+    fake.student.create({
+      data: { id: 'stu-ns', schoolId: 'school-demo', classId: 'class-ns', rollNo: 1, name: 'No Struct', parentName: 'P', parentPhoneEnc: null, parentPhoneHash: null, parentOptOut: false, status: 'active' },
+    });
+    await expect(
+      allocateAdvancePayment(db, 'school-demo', 'stu-ns', { month: '2026-11', amount_paid: 1000 }, 'admin-1'),
+    ).rejects.toThrow('No fee structure');
+    expect(fake.feeRecord.rows).toHaveLength(0);
+    expect(fake.feePaymentAllocation.rows).toHaveLength(0);
+  });
+
+  it('rejects beyond the 60-month horizon — nothing is written', async () => {
+    const { db, fake } = advanceDb();
+    await rolloverMonth(db, 'school-demo', '2026-11');
+    await expect(
+      allocateAdvancePayment(db, 'school-demo', 'stu-1', { month: '2026-11', amount_paid: 200000 }, 'admin-1'),
+    ).rejects.toThrow('limited to 60 months');
+    expect(fake.feePaymentAllocation.rows).toHaveLength(0);
+    expect(fake.feeRecord.rows.filter((r) => r.studentId === 'stu-1')).toHaveLength(1); // only the rollover record
+  });
+
+  it('rejects a zero amount and a non-active student', async () => {
+    const { db } = advanceDb();
+    await expect(
+      allocateAdvancePayment(db, 'school-demo', 'stu-1', { month: '2026-11', amount_paid: 0 }, 'admin-1'),
+    ).rejects.toThrow('positive integer');
+    await expect(
+      allocateAdvancePayment(db, 'school-demo', 'stu-6', { month: '2026-11', amount_paid: 2500 }, 'admin-1'),
+    ).rejects.toThrow('non-active student');
+  });
+
+  it('the multi-month receipt lists every month with its own status', async () => {
+    const { db } = advanceDb();
+    await rolloverMonth(db, 'school-demo', '2026-11');
+    const result = await allocateAdvancePayment(db, 'school-demo', 'stu-1', { month: '2026-11', amount_paid: 7500 }, 'admin-1');
+    const receipt = await getAdvanceReceipt(db, 'school-demo', result.payment_group_id);
+    expect(receipt.months?.map((m) => m.month)).toEqual(['2026-11', '2026-12', '2027-01']);
+    expect(receipt.months?.map((m) => m.status)).toEqual(['paid', 'advance', 'advance']);
+    expect(receipt.amount_paid).toBe(7500);
+    expect(receipt.balance).toBe(0);
+    expect(receipt.student_name).toBe('Ahmed Raza');
+    await expect(getAdvanceReceipt(db, 'school-demo', 'no-such-group')).rejects.toThrow('Receipt not found');
   });
 });

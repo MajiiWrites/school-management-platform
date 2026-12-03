@@ -87,11 +87,32 @@ export async function getLinkPage(
   if (codeRequired && !codeVerified) {
     return { class: classInfo, date, non_school_day: nonSchoolDay, code_required: true, code_verified: false, students: [] };
   }
+  const day = await getClassDay(db, cls.id, date, cls.schoolId);
+  // Attendance link lock (2026-12-04): a submitted day locks the link.
+  // The lock is keyed to the school-local calendar date, so it resets
+  // automatically at 12:00 AM (school timezone, default Asia/Karachi):
+  // yesterday's locked row is simply never consulted today. An admin
+  // Unlock sets day.unlocked until the next re-submit consumes it.
+  // While locked, the verified response carries NO roster/statuses —
+  // the teacher page shows only "Attendance already submitted".
+  const attendanceUnlocked = Boolean(day?.unlocked);
+  const locked = Boolean(day) && !attendanceUnlocked;
+  if (locked) {
+    return {
+      class: classInfo,
+      date,
+      non_school_day: nonSchoolDay,
+      code_required: codeRequired,
+      code_verified: codeVerified,
+      already_submitted: true,
+      attendance_unlocked: false,
+      students: [],
+    };
+  }
   const students = await db.student.findMany({
     where: { classId: cls.id, status: 'active' },
     orderBy: [{ rollNo: 'asc' }, { name: 'asc' }],
   });
-  const day = await getClassDay(db, cls.id, date, cls.schoolId);
   let submitted: Record<string, string> = {};
   if (day) {
     const records = await db.attendanceRecord.findMany({ where: { attendanceDayId: day.id } });
@@ -104,6 +125,7 @@ export async function getLinkPage(
     code_required: codeRequired,
     code_verified: codeVerified,
     already_submitted: Boolean(day),
+    attendance_unlocked: attendanceUnlocked,
     students: students.map((s: any) => ({
       id: s.id,
       name: s.name,

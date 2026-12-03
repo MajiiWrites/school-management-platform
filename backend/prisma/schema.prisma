@@ -120,6 +120,11 @@ model School {
   // Messaging Center wiring (2026-11-20): portal inbox read marks.
   messageReads      ParentMessageRead[]
 
+  // Feature batch 2026-12-04
+  scholarshipAwards     ScholarshipAward[]
+  feePaymentAllocations FeePaymentAllocation[]
+  schoolPosters         SchoolPoster[]
+
   @@map("schools")
 }
 
@@ -272,6 +277,9 @@ model Student {
   deletedAt        DateTime? @db.Timestamptz(6)
   // v2: ID-card flag — set when the student's ID card is issued (no separate table).
   idCardIssuedAt   DateTime? @db.Timestamptz(6)
+  // Feature batch 2026-12-04: optional per-student photo (data URL,
+  // client-compressed; CHECK constraint in migration SQL).
+  photoUrl         String?
   createdAt        DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt        DateTime  @updatedAt @db.Timestamptz(6)
 
@@ -294,6 +302,10 @@ model Student {
 
   // Messaging Center wiring (2026-11-20): portal inbox read marks.
   messageReads ParentMessageRead[]
+
+  // Feature batch 2026-12-04
+  scholarshipAwards     ScholarshipAward[]
+  feePaymentAllocations FeePaymentAllocation[]
 
   // Postgres treats NULLs as distinct in a unique index, so this unique index
   // enforces (class_id, roll_no) only when roll_no IS NOT NULL — exactly the
@@ -410,6 +422,9 @@ model FeeRecord {
 
   // v2 relation
   feeVouchers FeeVoucher[]
+
+  // Feature batch 2026-12-04: advance-payment allocations.
+  allocations FeePaymentAllocation[]
 
   @@unique([studentId, month])
   @@index([schoolId, month])
@@ -1297,4 +1312,82 @@ model Homework {
   @@index([schoolId, classId, dueDate])
   @@index([schoolId, deletedAt])
   @@map("homework")
+}
+
+// Feature batch 2026-12-04 (Item 4, scholarships). One ACTIVE award per
+// student (partial unique index in migration SQL); history via status.
+// amountPkr is FROZEN at award time from the ORIGINAL monthly fee;
+// examId/classId are provenance snapshots (plain strings, no FK).
+model ScholarshipAward {
+  id                   String   @id @default(uuid()) @db.Uuid
+  schoolId             String   @db.Uuid
+  school               School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  studentId            String   @db.Uuid
+  student              Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  classId              String   @db.Uuid
+  examId               String   @db.Uuid
+  examType             String
+  groupKey             String
+  position             Int
+  percentage           Float?
+  percent              Int
+  monthlyAmountAtAward Int
+  amountPkr            Int
+  status               String   @default("active")
+  validFromMonth       String
+  validUntilMonth      String?
+  supersededById       String?  @db.Uuid
+  createdBy            String?  @db.Uuid
+  createdAt            DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime @updatedAt @db.Timestamptz(6)
+
+  @@index([schoolId, studentId, status])
+  @@index([schoolId, examId])
+  @@map("scholarship_awards")
+}
+
+// Feature batch 2026-12-04 (Item 3, advance fee payment). One row per
+// month touched by one payment; paymentGroupId groups the slices.
+// Never write fee_records.status — allocation updates the same columns
+// payFee writes (amountPaid/discount/paidAt/receiptNo).
+model FeePaymentAllocation {
+  id            String    @id @default(uuid()) @db.Uuid
+  schoolId      String    @db.Uuid
+  school        School    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  studentId     String    @db.Uuid
+  student       Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  feeRecordId   String    @db.Uuid
+  feeRecord     FeeRecord @relation(fields: [feeRecordId], references: [id], onDelete: Cascade)
+  paymentGroupId String   @db.Uuid
+  month         String
+  amount        Int
+  discount      Int       @default(0)
+  paymentMethod String?
+  receiptNo     String?
+  markedBy      String?   @db.Uuid
+  createdAt     DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([schoolId, paymentGroupId])
+  @@index([schoolId, studentId, month])
+  @@map("fee_payment_allocations")
+}
+
+// Feature batch 2026-12-04 (Item 5, AI posters). The poster is rendered
+// locally from the structured design JSON; no binary is stored.
+// polished=true means the body text came from the Gemini text polish.
+model SchoolPoster {
+  id                   String   @id @default(uuid()) @db.Uuid
+  schoolId             String   @db.Uuid
+  school               School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  title                String
+  body                 String
+  design               Json     @default("{}") @db.JsonB
+  polished             Boolean  @default(false)
+  sourceAnnouncementId String?  @db.Uuid
+  createdBy            String?  @db.Uuid
+  createdAt            DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime @updatedAt @db.Timestamptz(6)
+
+  @@index([schoolId, createdAt])
+  @@map("school_posters")
 }

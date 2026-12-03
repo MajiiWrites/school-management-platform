@@ -240,25 +240,21 @@ export function assessVisionRead(
   }
   const missingPhones = rows.filter((r) => !r.parent_phone).length;
   if (missingPhones / rows.length >= 0.5) {
-    warnings.push(
-      `${missingPhones} of ${rows.length} rows have no parent number — the photo may not have read clearly. Check every name and number against the photo before confirming, or retake the photo.`,
-    );
+    warnings.push(`${missingPhones} of ${rows.length} rows have no parent number.`);
   }
   if (stats.droppedEmpty > 0) {
-    warnings.push(`${stats.droppedEmpty} unclear line(s) from the photo were ignored. Check the photo for missing students.`);
+    warnings.push(`${stats.droppedEmpty} unclear line(s) ignored.`);
   }
   if (stats.unreadablePhones > 0) {
     warnings.push(
-      `${stats.unreadablePhones} row(s) had a parent number that could not be read clearly — the number was left blank rather than guessed. Check them against the photo.`,
+      `${stats.unreadablePhones} number(s) could not be read clearly — left blank, not guessed.`,
     );
   }
   const lowConfidence = rows.filter(
     (r) => r.confidence !== undefined && r.confidence !== null && r.confidence < VISION_LOW_CONFIDENCE,
   ).length;
   if (lowConfidence > 0) {
-    warnings.push(
-      `${lowConfidence} row(s) were read with low confidence and are highlighted — check them against the photo before confirming.`,
-    );
+    warnings.push(`${lowConfidence} row(s) read with low confidence — check against the photo.`);
   }
   return { gate: 'ok', warnings };
 }

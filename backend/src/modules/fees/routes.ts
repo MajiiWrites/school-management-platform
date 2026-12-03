@@ -17,8 +17,10 @@ import { queueIfClerk } from '../hardening/queueGate';
 import { renderReceiptHtml, renderReceiptPdf } from './receipts';
 import { generateVoucher, generateVoucherForStudent, getVoucherByNo, listVouchers, renderVoucherHtml, renderVoucherPdf } from './vouchers';
 import {
+  allocateAdvancePayment,
   createFeeStructure,
   deleteFeeStructure,
+  getAdvanceReceipt,
   getReceiptByNo,
   listFees,
   listFeeStructures,
@@ -147,6 +149,29 @@ feesRouter.post(
   }),
 );
 
+// ---- Advance fee payment (2026-12-04): one amount may cover the
+// anchor month plus any number of future months. Same auth/queue
+// treatment as the single-month pay: admin applies directly, clerk goes
+// to the approval queue (payload carries advance:true so the approval
+// applier replays allocateAdvancePayment, not payFee). ----
+feesRouter.post(
+  '/:student_id/pay-advance',
+  requireAdminOrClerk,
+  requireQueueable('fees', 'update'),
+  asyncHandler(async (req, res) => {
+    const actorId = req.user?.sub ?? 'unknown';
+    if (await queueIfClerk(req, res, { actionType: 'update', entity: 'fee_record', payload: { student_id: req.params.student_id, advance: true, ...(req.body as object) } })) return;
+    const result = await allocateAdvancePayment(getDb(), schoolIdOf(req), req.params.student_id, req.body, actorId);
+    res.status(201).json({
+      ok: true,
+      data: {
+        ...result,
+        receipt_url: `/api/v1/fees/receipts/${encodeURIComponent(result.receipt_no)}`,
+      },
+    });
+  }),
+);
+
 // ---- Printable receipt (HTML by default; ?format=pdf for a real PDF;
 // ?format=json for the receipt data — the Fees page reads the receipt
 // through the JSON API client, which cannot parse the HTML page). ----
@@ -175,6 +200,21 @@ feesRouter.get(
         if (code !== 'PDF_UNAVAILABLE') throw err;
         // Fall through to HTML when pdfkit is not installed.
       }
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(renderReceiptHtml(receipt));
+  }),
+);
+
+// ---- Advance-payment receipt (2026-12-04): one receipt listing every
+// month covered by a payment group (JSON or printable HTML). ----
+feesRouter.get(
+  '/advance-receipts/:payment_group_id',
+  asyncHandler(async (req, res) => {
+    const receipt = await getAdvanceReceipt(getDb(), schoolIdOf(req), req.params.payment_group_id);
+    if (queryStr(req, 'format') === 'json') {
+      res.json({ ok: true, data: receipt });
+      return;
     }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(renderReceiptHtml(receipt));

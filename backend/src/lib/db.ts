@@ -91,6 +91,10 @@ export interface Db {
   // Platform Admin Panel (2026-11-20).
   platformSetting: Delegate;
   platformAuditLog: Delegate;
+  // Feature batch 2026-12-04: advance allocations, scholarships, posters.
+  feePaymentAllocation: Delegate;
+  scholarshipAward: Delegate;
+  schoolPoster: Delegate;
   $transaction: <T>(fn: (tx: Db) => Promise<T>) => Promise<T>;
   $disconnect: () => Promise<void>;
 }
@@ -147,6 +151,9 @@ const MODEL_KEYS: Array<keyof Omit<Db, '$transaction' | '$disconnect'>> = [
   'parentMessageRead',
   'platformSetting',
   'platformAuditLog',
+  'feePaymentAllocation',
+  'scholarshipAward',
+  'schoolPoster',
 ];
 
 const PLURAL_FALLBACK: Record<string, string[]> = {
@@ -201,6 +208,9 @@ const PLURAL_FALLBACK: Record<string, string[]> = {
   parentMessageRead: ['parentMessageReads'],
   platformSetting: ['platformSettings'],
   platformAuditLog: ['platformAuditLogs'],
+  feePaymentAllocation: ['feePaymentAllocations'],
+  scholarshipAward: ['scholarshipAwards'],
+  schoolPoster: ['schoolPosters'],
 };
 
 function resolveDelegate(client: any, key: string): any {

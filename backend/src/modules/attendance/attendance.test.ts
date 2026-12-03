@@ -294,3 +294,70 @@ describe('getLinkPage (Fix C — teacher page class name)', () => {
     expect((page.students as any[])).toHaveLength(2);
   });
 });
+
+describe('attendance link lock (2026-12-04)', () => {
+  // School-local dates in Asia/Karachi, computed the same way the
+  // service does (todayInTz) — so the test runs on any real date.
+  // getLinkPage has no date override (it always reads "today"), so the
+  // today-dependent tests skip on Sundays, when no submission is
+  // possible at all; the past-day test walks back to a school day.
+  const pktWeekday = (d: Date) =>
+    new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Karachi', weekday: 'short' }).format(d);
+  const pktDate = (d: Date) =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  const todayIsSunday = pktWeekday(new Date()) === 'Sun';
+  function todayPkt(): string {
+    return pktDate(new Date());
+  }
+  function pastSchoolDayPkt(): string {
+    let off = -1;
+    for (;;) {
+      const d = new Date(Date.now() + off * 86400000);
+      if (pktWeekday(d) !== 'Sun') return pktDate(d);
+      off -= 1;
+    }
+  }
+
+  it.skipIf(todayIsSunday)('after a submit, the link page carries no roster and flags the lock', async () => {
+    const db = fakeDb();
+    await submitAttendance(db as any, { token: 'valid-token', dateOverride: todayPkt(), records: [] });
+    const page = await getLinkPage(db as any, 'valid-token');
+    expect(page.already_submitted).toBe(true);
+    expect(page.attendance_unlocked).toBe(false);
+    expect((page.students as any[])).toHaveLength(0);
+  });
+
+  it('a submission for a PAST day does not lock today — the midnight reset is the calendar date', async () => {
+    const db = fakeDb();
+    await submitAttendance(db as any, { token: 'valid-token', dateOverride: pastSchoolDayPkt(), records: [] });
+    const page = await getLinkPage(db as any, 'valid-token');
+    expect(page.already_submitted).toBe(false);
+    expect((page.students as any[])).toHaveLength(2);
+  });
+
+  it.skipIf(todayIsSunday)('an admin unlock re-opens the roster and a re-submit re-locks it', async () => {
+    const db = fakeDb();
+    await submitAttendance(db as any, { token: 'valid-token', dateOverride: todayPkt(), records: [] });
+    const day = db.__days[0];
+    await db.attendanceDay.update({ where: { id: day.id }, data: { unlocked: true, unlockedBy: 'admin-1' } });
+    const open = await getLinkPage(db as any, 'valid-token');
+    expect(open.attendance_unlocked).toBe(true);
+    expect((open.students as any[])).toHaveLength(2);
+    await submitAttendance(db as any, { token: 'valid-token', dateOverride: todayPkt(), records: [] });
+    const relocked = await getLinkPage(db as any, 'valid-token');
+    expect(relocked.attendance_unlocked).toBe(false);
+    expect((relocked.students as any[])).toHaveLength(0);
+  });
+
+  it.skipIf(todayIsSunday)('the lock holds behind the code gate too: roster withheld until the code, then locked (not the form)', async () => {
+    const db = fakeDb({ code: true });
+    await submitAttendance(db as any, { token: 'valid-token', dateOverride: todayPkt(), records: [], code: '4821' });
+    const gated = await getLinkPage(db as any, 'valid-token');
+    expect(gated.code_required).toBe(true);
+    expect((gated.students as any[])).toHaveLength(0);
+    const verified = await getLinkPage(db as any, 'valid-token', undefined, '4821');
+    expect(verified.code_verified).toBe(true);
+    expect(verified.attendance_unlocked).toBe(false);
+    expect((verified.students as any[])).toHaveLength(0);
+  });
+});

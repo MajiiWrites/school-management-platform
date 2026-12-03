@@ -38,9 +38,10 @@ describe('rolloverMonth (batched)', () => {
     const res = await rolloverMonth(fake as unknown as Db, 'school-demo', '2026-11');
     expect(res.created).toBe(5); // 5 active students (stu-6 left)
     // structures + classes + students + feeRecords + hash scan +
-    // createMany + audit = 7. The old per-student loop needed 22 here
-    // and ~3N for a real school; anything above 8 means the N+1 is back.
-    expect(calls()).toBeLessThanOrEqual(8);
+    // scholarship awards (one batched lookup, 2026-12-04) + createMany +
+    // audit = 8. The old per-student loop needed 22 here
+    // and ~3N for a real school; anything above 9 means the N+1 is back.
+    expect(calls()).toBeLessThanOrEqual(9);
   });
 
   it('batched math matches the per-student math (arrears + sibling discount)', async () => {

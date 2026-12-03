@@ -17,6 +17,8 @@ import { adminRouter } from './modules/admin/routes';
 import { createOcrRouter, prismaOcrDb } from './modules/ocr/index';
 import { createMessagingRouter, createPrismaMessagingStore } from './modules/messaging';
 import { feesRouter } from './modules/fees/routes';
+import { scholarshipsRouter } from './modules/scholarships/routes';
+import { postersRouter } from './modules/posters/routes';
 import { jobsStatusRouter } from './jobs/status-router';
 import { hardeningRouter } from './modules/hardening/routes';
 import { expensesRouter } from './modules/expenses/routes';
@@ -187,6 +189,9 @@ app.use(
 );
 // Fees: /fees/*, /fees/receipts/* (see modules/fees/MOUNT.md)
 app.use('/api/v1/fees', feesRouter);
+// Scholarships (2026-12-04): /scholarships/* (Fees > Scholarships tab)
+app.use('/api/v1/scholarships', scholarshipsRouter);
+app.use('/api/v1/posters', postersRouter);
 // Jobs: GET /jobs/status (see jobs/MOUNT.md)
 app.use('/api/v1/jobs', jobsStatusRouter);
 // Hardening (6A): /approvals, /recycle-bin, /change-history, /roles/*,

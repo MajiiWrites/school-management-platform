@@ -9,7 +9,7 @@ import { renderTemplate } from '../templates';
 import { runMonthlyFeeReminders, runFeeFollowup } from '../fee-reminders';
 import { runDailyPendingAttendance } from '../pending-attendance';
 import { runTeacherReminders } from '../teacher-reminders';
-import { payFee, rolloverMonth } from '../../modules/fees/service';
+import { allocateAdvancePayment, payFee, rolloverMonth } from '../../modules/fees/service';
 
 function freshDb(): { db: Db; school: ReturnType<typeof demoSchoolRow> } {
   // Fixed fake clock on the same school-local day as the job `now`
@@ -99,6 +99,23 @@ describe('runMonthlyFeeReminders', () => {
     expect(rows.some((r) => r.body.includes('Sara Khan'))).toBe(true);
     expect(rows.some((r) => r.body.includes('2500'))).toBe(true); // stu-2 full balance
     expect(rows.some((r) => r.body.includes('1500'))).toBe(true); // stu-5 remaining balance
+  });
+
+  it('skips months already paid in advance (2026-12-04)', async () => {
+    const { db, school } = freshDb();
+    await rolloverMonth(db, 'school-demo', '2026-11');
+    // November + December paid in one advance payment.
+    await allocateAdvancePayment(db, 'school-demo', 'stu-1', { month: '2026-11', amount_paid: 5000 }, 'admin-1');
+    await rolloverMonth(db, 'school-demo', '2026-12'); // keeps the paid December record
+    // December run (2 Dec 2026 is a Wednesday, first school days window):
+    // stu-1 is skipped as paid; stu-2/stu-5 are reminded.
+    const res = await runMonthlyFeeReminders(db, school, new Date('2026-12-02T03:00:00Z'));
+    expect(res.ran).toBe(true);
+    expect(res.created).toBe(2);
+    expect(res.skipped_paid).toBe(1); // stu-1, advance-paid
+    const fake = db as unknown as FakeDb;
+    const rows = fake.messageQueue.rows.filter((r) => r.type === 'fee_reminder');
+    expect(rows.map((r) => r.dedupeKey).sort()).toEqual(['fee:stu-2:2026-12', 'fee:stu-5:2026-12']);
   });
 
   it('skips holidays and does nothing after the 3rd', async () => {

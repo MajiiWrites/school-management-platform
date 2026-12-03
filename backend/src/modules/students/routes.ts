@@ -3,7 +3,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { getDb } from '../../lib/db';
 import { parseBody, uuidSchema } from '../../lib/validate';
-import { asyncHandler } from '../../lib/errors';
+import { ApiError, asyncHandler } from '../../lib/errors';
 import { authenticate } from '../../middleware/auth';
 import { requireSchool, schoolIdOf } from '../../middleware/tenant';
 import { requireAdmin, requireAdminOrClerk } from '../../middleware/rbac';
@@ -47,6 +47,15 @@ const studentSchema = z.object({
   parent2_phone: z.string().optional().nullable(),
   parent2_opt_out: z.boolean().optional(),
   allow_exact_duplicate: z.boolean().optional(),
+  // Student photo (2026-12-04, item 6): compressed data URL (JPEG/PNG/
+  // WebP, <=200KB binary). '' clears the photo. The route schema is the
+  // first validation point; the service re-checks (approval replay).
+  photo_url: z
+    .string()
+    .max(service.PHOTO_DATA_URL_MAX_CHARS)
+    .refine((v) => v === '' || service.isValidPhotoDataUrl(v), 'Photo must be a JPEG, PNG or WebP image under 200 KB')
+    .optional()
+    .nullable(),
 });
 const studentPatchSchema = studentSchema.partial().extend({
   status: z.enum(['active', 'left', 'struck_off', 'graduated']).optional(),
@@ -232,7 +241,27 @@ studentsRouter.get(
   asyncHandler(async (req, res) => {
     const { id } = parseBody(idParams, req.params);
     const student = await service.getStudent(getDb(), schoolIdOf(req), id);
-    res.json({ ok: true, data: service.toPublicStudent(student) });
+    res.json({ ok: true, data: service.toPublicStudent(student, { includePhoto: true }) });
+  }),
+);
+
+// Student photo bytes (2026-12-04, item 6): the class list shows a
+// thumbnail per row without hauling a data URL per row through the
+// list JSON. School-scoped + authenticated like the single-student
+// GET; 404 when the student has no photo (or a malformed stored value).
+studentsRouter.get(
+  '/students/:id/photo',
+  asyncHandler(async (req, res) => {
+    const { id } = parseBody(idParams, req.params);
+    const student = await service.getStudent(getDb(), schoolIdOf(req), id);
+    const dataUrl = (student as { photoUrl?: string | null }).photoUrl;
+    const m = typeof dataUrl === 'string' ? /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUrl) : null;
+    if (!m) throw ApiError.notFound('No photo for this student');
+    const buf = Buffer.from(m[2], 'base64');
+    res.setHeader('Content-Type', m[1]);
+    res.setHeader('Content-Length', String(buf.length));
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.send(buf);
   }),
 );
 

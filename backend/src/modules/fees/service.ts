@@ -20,7 +20,8 @@
 import type { Db } from '../../lib/db';
 import { ApiError } from '../../lib/errors';
 import { writeChangeLogs, logCreate, logDelete } from '../hardening/helpers';
-import { isValidDateString, isValidMonthKey, localMonthKey, monthEndDate } from '../../jobs/date-utils';
+import { isValidDateString, isValidMonthKey, localMonthKey, monthEndDate, addMonths } from '../../jobs/date-utils';
+import { randomUUID } from 'node:crypto';
 import type {
   FeeListItem,
   FeeListResult,
@@ -29,6 +30,9 @@ import type {
   FeeStructureView,
   MonthlyFeeReport,
   PayFeeInput,
+  AdvancePayInput,
+  AdvancePaymentResult,
+  AdvanceMonthSlice,
   ReceiptData,
   RolloverResult,
 } from './types';
@@ -440,6 +444,10 @@ export async function feeBreakdownForStudent(
     priorArrears(db, schoolId, student.id, month),
     hasPriorFeeRecord(db, schoolId, student.id),
   ]);
+  // Scholarships (2026-12-04): an explicit caller-supplied discount wins
+  // (legacy API input); otherwise the student's active award applies.
+  const effectiveScholarship =
+    scholarshipDiscount > 0 ? scholarshipDiscount : await activeScholarshipAmount(db, schoolId, student.id, month);
   return computeFeeBreakdown({
     monthlyAmount: structure.monthlyAmount,
     admissionFee: structure.admissionFee,
@@ -447,7 +455,7 @@ export async function feeBreakdownForStudent(
     isSibling,
     isFirstRecord: !hasPrior,
     arrears,
-    scholarshipDiscount,
+    scholarshipDiscount: effectiveScholarship,
   });
 }
 
@@ -474,6 +482,8 @@ export interface BatchedFeeInputs {
   arrearsByStudent: Map<string, number>;
   hasPriorByStudent: Set<string>;
   hashCounts: Map<string, number>;
+  /** Active scholarship amount (PKR) per student for the target month. */
+  scholarshipByStudent: Map<string, number>;
 }
 
 export async function batchFeeBreakdownInputs(
@@ -482,7 +492,7 @@ export async function batchFeeBreakdownInputs(
   studentIds: string[],
   month: string,
 ): Promise<BatchedFeeInputs> {
-  const empty: BatchedFeeInputs = { arrearsByStudent: new Map(), hasPriorByStudent: new Set(), hashCounts: new Map() };
+  const empty: BatchedFeeInputs = { arrearsByStudent: new Map(), hasPriorByStudent: new Set(), hashCounts: new Map(), scholarshipByStudent: new Map() };
   if (studentIds.length === 0) return empty;
   const allRecords: any[] = await db.feeRecord.findMany({
     where: { schoolId, studentId: { in: studentIds }, deletedAt: null },
@@ -503,7 +513,22 @@ export async function batchFeeBreakdownInputs(
     if (!s.parentPhoneHash) continue;
     hashCounts.set(s.parentPhoneHash, (hashCounts.get(s.parentPhoneHash) ?? 0) + 1);
   }
-  return { arrearsByStudent, hasPriorByStudent, hashCounts };
+  // Scholarships (2026-12-04): active awards for the listed students,
+  // filtered to this month's validity window, for prospective rows.
+  const scholarshipByStudent = new Map<string, number>();
+  if (studentIds.length) {
+    const awards: any[] = db.scholarshipAward
+      ? await db.scholarshipAward.findMany({
+          where: { schoolId, studentId: { in: studentIds }, status: 'active' },
+        })
+      : [];
+    for (const a of awards) {
+      if (a.validFromMonth && a.validFromMonth > month) continue;
+      if (a.validUntilMonth && a.validUntilMonth < month) continue;
+      scholarshipByStudent.set(a.studentId, Number(a.amountPkr) || 0);
+    }
+  }
+  return { arrearsByStudent, hasPriorByStudent, hashCounts, scholarshipByStudent };
 }
 
 /** Same math as feeBreakdownForStudent, from pre-fetched batched inputs. */
@@ -519,7 +544,7 @@ export function feeBreakdownFromBatch(
     isSibling: !!student.parentPhoneHash && (inputs.hashCounts.get(student.parentPhoneHash) ?? 0) > 1,
     isFirstRecord: !inputs.hasPriorByStudent.has(student.id),
     arrears: inputs.arrearsByStudent.get(student.id) ?? 0,
-    scholarshipDiscount: 0,
+    scholarshipDiscount: inputs.scholarshipByStudent?.get(student.id) ?? 0,
   });
 }
 
@@ -558,7 +583,7 @@ export async function backfillMonthForClass(
       amountPaid: 0,
       discount: 0,
       arrears: breakdown.arrears,
-      scholarshipDiscount: 0,
+      scholarshipDiscount: breakdown.scholarship_discount,
     });
   }
   let created = 0;
@@ -649,6 +674,21 @@ export async function listFees(
     if (!s.parentPhoneHash) continue;
     hashCounts.set(s.parentPhoneHash, (hashCounts.get(s.parentPhoneHash) ?? 0) + 1);
   }
+  // Scholarships (2026-12-04): active awards for the listed students,
+  // filtered to this month's validity window, for prospective rows.
+  const scholarshipByStudent = new Map<string, number>();
+  if (studentIds.length) {
+    const awards: any[] = db.scholarshipAward
+      ? await db.scholarshipAward.findMany({
+          where: { schoolId, studentId: { in: studentIds }, status: 'active' },
+        })
+      : [];
+    for (const a of awards) {
+      if (a.validFromMonth && a.validFromMonth > month) continue;
+      if (a.validUntilMonth && a.validUntilMonth < month) continue;
+      scholarshipByStudent.set(a.studentId, Number(a.amountPkr) || 0);
+    }
+  }
 
   // 6C-2: rows without a record yet show the PROSPECTIVE breakdown
   // (arrears / admission fee / sibling discount folded into amount_due).
@@ -680,7 +720,7 @@ export async function listFees(
         isSibling: !!s.parentPhoneHash && (hashCounts.get(s.parentPhoneHash) ?? 0) > 1,
         isFirstRecord: !hasPriorByStudent.has(s.id),
         arrears: arrearsByStudent.get(s.id) ?? 0,
-        scholarshipDiscount: 0,
+        scholarshipDiscount: scholarshipByStudent.get(s.id) ?? 0,
       });
       amountDue = breakdown.amount_due;
       amountPaid = 0;
@@ -1004,6 +1044,422 @@ export async function getReceiptByNo(db: Db, schoolId: string, receiptNo: string
   return toReceiptData(school, student, klass, record);
 }
 
+/** Multi-month receipt for one advance payment, rebuilt from its
+ * allocation rows. The anchor month (for the 'advance' label) is
+ * reconstructed from the first allocation's timestamp — the payment was
+ * anchored at the school-local month in force when it was made. */
+export async function getAdvanceReceipt(db: Db, schoolId: string, paymentGroupId: string): Promise<ReceiptData> {
+  const school = await getSchoolOr404(db, schoolId);
+  const timezone = (school.timezone as string | undefined) ?? 'Asia/Karachi';
+  const allocations: any[] = db.feePaymentAllocation
+    ? await db.feePaymentAllocation.findMany({
+        where: { schoolId, paymentGroupId },
+        orderBy: { month: 'asc' },
+      })
+    : [];
+  if (allocations.length === 0) throw ApiError.notFound('Receipt not found');
+  const student: any = await db.student.findUnique({ where: { id: allocations[0].studentId } });
+  if (!student || student.schoolId !== schoolId) throw ApiError.notFound('Receipt not found');
+  const records: any[] = await db.feeRecord.findMany({
+    where: { schoolId, id: { in: allocations.map((a) => a.feeRecordId) } },
+  });
+  const recordById = new Map(records.map((r) => [r.id, r]));
+  const anchorMonth = localMonthKey(new Date(allocations[0].createdAt), timezone);
+  const months: AdvanceMonthSlice[] = allocations.map((a) => {
+    const rec = recordById.get(a.feeRecordId);
+    const stored = (rec?.status ?? 'unpaid') as FeeStatus;
+    return {
+      month: a.month,
+      record_id: a.feeRecordId,
+      receipt_no: a.receiptNo ?? '',
+      amount_due: rec?.amountDue ?? 0,
+      amount_paid: a.amount,
+      discount: a.discount ?? 0,
+      balance: rec ? balanceOf(rec.amountDue, rec.amountPaid, rec.discount) : 0,
+      status: a.month > anchorMonth && stored === 'paid' ? 'advance' : stored === 'paid' ? 'paid' : 'partial',
+      stored_status: stored,
+    };
+  });
+  const klass: any = await db.class.findFirst({ where: { id: student.classId, schoolId } });
+  const paidAt = records.map((r) => r.paidAt).filter(Boolean).sort().pop() ?? null;
+  return {
+    receipt_no: months[0].receipt_no,
+    school_name: school.name,
+    school_slug: school.slug,
+    student_id: student.id,
+    student_name: student.name,
+    roll_no: student.rollNo,
+    class_name: klass ? classDisplayName(klass.name, klass.section) : '(unknown)',
+    month: months[0].month,
+    amount_due: months.reduce((s, m) => s + m.amount_due, 0),
+    discount: months.reduce((s, m) => s + m.discount, 0),
+    amount_paid: months.reduce((s, m) => s + m.amount_paid, 0),
+    balance: months.reduce((s, m) => s + m.balance, 0),
+    status: months.every((m) => m.stored_status === 'paid') ? 'paid' : 'partial',
+    payment_method: allocations[0].paymentMethod ?? null,
+    paid_at: paidAt ? new Date(paidAt).toISOString() : null,
+    issued_at: new Date(allocations[0].createdAt).toISOString(),
+    arrears: 0,
+    scholarship_discount: records.reduce((s, r) => s + (r.scholarshipDiscount ?? 0), 0),
+    months,
+    payment_group_id: paymentGroupId,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Advance fee payment (2026-12-04)
+// One payment may cover the current month plus ANY number of future
+// months: oldest unpaid dues first, then the anchor (current) month,
+// then upcoming months in order, creating future months from the class
+// fee structure. The single-month payFee overpayment guard is NOT
+// loosened — this is a separate code path. The plan is computed fully
+// BEFORE any write, so a remainder that cannot be allocated (no fee
+// structure for a future month, or the horizon cap) rejects the whole
+// payment with nothing written. Never writes fee_records.status.
+// ---------------------------------------------------------------------------
+
+/** Hard cap on months covered by ONE advance payment (safety bound so a
+ * typo'd amount cannot materialise years of records; FLAGGED decision). */
+export const MAX_ADVANCE_MONTHS = 60;
+
+/** Active scholarship discount (PKR) for a student/month, from the
+ * frozen award amount. 0 when no active award covers the month. The
+ * partial unique index guarantees at most one active award per student. */
+export async function activeScholarshipAmount(
+  db: Db,
+  schoolId: string,
+  studentId: string,
+  month: string,
+): Promise<number> {
+  // Fakes in other modules predate the awards table: no delegate means
+  // no scholarship applies (the real Prisma client always has it).
+  if (!db.scholarshipAward) return 0;
+  const award: any = await db.scholarshipAward.findFirst({
+    where: { schoolId, studentId, status: 'active' },
+  });
+  if (!award) return 0;
+  if (award.validFromMonth && award.validFromMonth > month) return 0;
+  if (award.validUntilMonth && award.validUntilMonth < month) return 0;
+  return Number(award.amountPkr) || 0;
+}
+
+export async function allocateAdvancePayment(
+  db: Db,
+  schoolId: string,
+  studentId: string,
+  input: AdvancePayInput,
+  actorId: string,
+  opts?: { now?: Date },
+): Promise<AdvancePaymentResult> {
+  const amount = assertPositiveInt(input.amount_paid, 'amount_paid');
+  const discount = input.discount !== undefined ? assertNonNegativeInt(input.discount, 'discount') : 0;
+  if (input.payment_method !== undefined && typeof input.payment_method !== 'string') {
+    throw ApiError.validation('payment_method must be a string');
+  }
+  if (input.month !== undefined && !isValidMonthKey(input.month)) {
+    throw ApiError.validation('month must be YYYY-MM');
+  }
+  const school = await getSchoolOr404(db, schoolId);
+  const timezone = (school.timezone as string | undefined) ?? 'Asia/Karachi';
+  const anchorMonth = input.month ?? localMonthKey(opts?.now ?? new Date(), timezone);
+
+  return db.$transaction(async (tx) => {
+    const student: any = await tx.student.findUnique({ where: { id: studentId } });
+    if (!student || student.schoolId !== schoolId || student.deletedAt) throw ApiError.notFound('Student not found');
+    if (student.status !== 'active') throw ApiError.conflict('Cannot accept payment for a non-active student');
+
+    const isSibling = await isSiblingStudent(tx, schoolId, student);
+    const hasPriorAtStart = await hasPriorFeeRecord(tx, schoolId, student.id);
+    const existing: any[] = await tx.feeRecord.findMany({
+      where: { schoolId, studentId, deletedAt: null },
+      orderBy: { month: 'asc' },
+    });
+    const existingMonths = new Set(existing.map((r) => r.month));
+
+    interface PlanEntry {
+      month: string;
+      record: any | null;
+      amountDue: number;
+      balance: number;
+      scholarshipDiscount: number;
+      isNew: boolean;
+    }
+    const plan: PlanEntry[] = [];
+
+    // 1. Oldest unpaid dues first — every existing record with a balance,
+    //    whatever its month (past, current or already-materialised future).
+    for (const rec of existing) {
+      const bal = Math.max(0, (rec.amountDue ?? 0) - (rec.amountPaid ?? 0) - (rec.discount ?? 0));
+      if (bal <= 0) continue;
+      plan.push({
+        month: rec.month,
+        record: rec,
+        amountDue: rec.amountDue,
+        balance: bal,
+        scholarshipDiscount: rec.scholarshipDiscount ?? 0,
+        isNew: false,
+      });
+    }
+
+    // The manual discount applies to the FIRST month only, and must not
+    // exceed that month's balance (same guard shape as payFee).
+    if (plan.length > 0 && discount > plan[0].balance) {
+      throw ApiError.validation('Discount exceeds the first unpaid month\'s balance');
+    }
+
+    // 2. Anchor (current) month — create it when the rollover has not.
+    //    Arrears are 0: every earlier balance is covered by this same
+    //    payment (oldest-first), so folding it in again would double-count.
+    if (!existingMonths.has(anchorMonth)) {
+      const structures = await latestStructuresByClass(tx, schoolId, anchorMonth);
+      const structure = structures.get(student.classId);
+      if (!structure) throw ApiError.conflict('No fee structure exists for this class/month yet');
+      const scholarship = await activeScholarshipAmount(tx, schoolId, student.id, anchorMonth);
+      const breakdown = computeFeeBreakdown({
+        monthlyAmount: structure.monthlyAmount,
+        admissionFee: structure.admissionFee,
+        siblingDiscountPct: structure.siblingDiscountPct,
+        isSibling,
+        isFirstRecord: !hasPriorAtStart,
+        arrears: 0,
+        scholarshipDiscount: scholarship,
+      });
+      plan.push({
+        month: anchorMonth,
+        record: null,
+        amountDue: breakdown.amount_due,
+        balance: breakdown.amount_due,
+        scholarshipDiscount: scholarship,
+        isNew: true,
+      });
+      existingMonths.add(anchorMonth);
+    }
+
+    // 3. Allocate the plan in order, then price future months while cash
+    //    remains. Pricing stops (whole payment rejected, nothing written)
+    //    when a future month has no fee structure.
+    interface Allocation { entry: PlanEntry; amount: number; discountApplied: number }
+    const allocations: Allocation[] = [];
+    let remaining = amount;
+    let discountRemaining = discount;
+    const allocateEntry = (entry: PlanEntry): void => {
+      if (remaining <= 0 || entry.balance <= 0) return;
+      const discountApplied = discountRemaining > 0 ? Math.min(discountRemaining, entry.balance) : 0;
+      const slice = Math.min(remaining, entry.balance - discountApplied);
+      if (slice <= 0 && discountApplied <= 0) return;
+      discountRemaining -= discountApplied;
+      remaining -= slice;
+      allocations.push({ entry, amount: slice, discountApplied });
+    };
+    for (const entry of plan) allocateEntry(entry);
+
+    let cursor = anchorMonth;
+    let priced = 0;
+    while (remaining > 0) {
+      if (allocations.length >= MAX_ADVANCE_MONTHS) {
+        throw ApiError.validation(`Advance payment is limited to ${MAX_ADVANCE_MONTHS} months per payment`);
+      }
+      if (priced >= MAX_ADVANCE_MONTHS + 12) {
+        throw ApiError.validation('Could not allocate the full amount to future months');
+      }
+      cursor = addMonths(cursor, 1);
+      priced += 1;
+      if (existingMonths.has(cursor)) continue; // already in the plan / paid
+      const structures = await latestStructuresByClass(tx, schoolId, cursor);
+      const structure = structures.get(student.classId);
+      if (!structure) {
+        throw ApiError.validation(
+          `No fee structure exists for ${cursor} — Rs ${remaining} could not be allocated to a future month`,
+        );
+      }
+      const scholarship = await activeScholarshipAmount(tx, schoolId, student.id, cursor);
+      const breakdown = computeFeeBreakdown({
+        monthlyAmount: structure.monthlyAmount,
+        admissionFee: structure.admissionFee,
+        siblingDiscountPct: structure.siblingDiscountPct,
+        isSibling,
+        isFirstRecord: false,
+        arrears: 0,
+        scholarshipDiscount: scholarship,
+      });
+      existingMonths.add(cursor);
+      // A zero-due future month (e.g. 100% scholarship) needs no slice
+      // and no record — skip it and price the next month.
+      if (breakdown.amount_due <= 0) continue;
+      const entry: PlanEntry = {
+        month: cursor,
+        record: null,
+        amountDue: breakdown.amount_due,
+        balance: breakdown.amount_due,
+        scholarshipDiscount: scholarship,
+        isNew: true,
+      };
+      allocateEntry(entry);
+    }
+    if (allocations.length === 0) {
+      throw ApiError.validation('Nothing is due — this student has no unpaid balance for these months');
+    }
+    if (discountRemaining > 0) {
+      // Discount exceeded every balance it could apply to (only possible
+      // when the first plan entry was created by this payment with a due
+      // smaller than the discount — guarded above for existing rows).
+      throw ApiError.validation('Discount exceeds the amount due');
+    }
+
+    // 4. Apply: update/create records, write allocation rows, sync
+    //    vouchers, change logs and one audit row. All inside the same
+    //    transaction as the plan, so a failure rolls everything back.
+    const paymentGroupId = randomUUID();
+    const months: AdvanceMonthSlice[] = [];
+    for (const alloc of allocations) {
+      const { entry, amount: sliceAmount, discountApplied } = alloc;
+      let record = entry.record;
+      const receiptNo = record?.receiptNo ?? (await nextReceiptNo(tx, schoolId, school.slug, entry.month));
+      const coversAll = sliceAmount + discountApplied >= entry.balance;
+      if (!record) {
+        record = await tx.feeRecord.create({
+          data: {
+            schoolId,
+            studentId,
+            month: entry.month,
+            amountDue: entry.amountDue,
+            amountPaid: sliceAmount,
+            discount: discountApplied,
+            arrears: 0,
+            scholarshipDiscount: entry.scholarshipDiscount,
+            paidAt: coversAll ? new Date() : null,
+            receiptNo,
+            paymentMethod: input.payment_method ?? null,
+            markedBy: actorId,
+            // NOTE: `status` is a GENERATED column — never written.
+          },
+        });
+        await logCreate(tx, {
+          schoolId,
+          actorId,
+          entity: 'fee_record',
+          entityId: record.id,
+          after: { student_id: studentId, month: entry.month, amount_due: entry.amountDue, arrears: 0, scholarship_discount: entry.scholarshipDiscount },
+        });
+      } else {
+        const beforeFee = {
+          amount_paid: record.amountPaid,
+          discount: record.discount,
+          payment_method: record.paymentMethod ?? null,
+          receipt_no: record.receiptNo ?? null,
+          status: record.status,
+        };
+        const newPaid = record.amountPaid + sliceAmount;
+        const newDiscount = record.discount + discountApplied;
+        const status = computeFeeStatus(record.amountDue, newPaid, newDiscount);
+        await tx.feeRecord.update({
+          where: { id: record.id },
+          data: {
+            amountPaid: newPaid,
+            discount: newDiscount,
+            paidAt: status === 'paid' ? new Date() : record.paidAt,
+            receiptNo,
+            paymentMethod: input.payment_method ?? record.paymentMethod,
+            markedBy: actorId,
+          },
+        });
+        const updated: any = await tx.feeRecord.findUnique({ where: { id: record.id } });
+        if (!updated) throw ApiError.notFound('Fee record not found');
+        record = updated;
+        await writeChangeLogs(tx, {
+          schoolId,
+          actorId,
+          entity: 'fee_record',
+          entityId: record.id,
+          before: beforeFee,
+          after: {
+            amount_paid: record.amountPaid,
+            discount: record.discount,
+            payment_method: record.paymentMethod ?? null,
+            receipt_no: record.receiptNo ?? null,
+            status: record.status,
+          },
+        });
+      }
+
+      // Keep vouchers for this record in step (same best-effort pattern
+      // as payFee; future-month vouchers do not exist yet and are made
+      // on demand from the Fees page). Use the computed status: the
+      // create/update return value may not carry the GENERATED column.
+      const stored = (record.status ?? computeFeeStatus(record.amountDue, record.amountPaid, record.discount)) as FeeStatus;
+      try {
+        await (tx as any).feeVoucher.updateMany({
+          where: { schoolId, feeRecordId: record.id },
+          data: { status: stored, amountDue: balanceOf(record.amountDue, record.amountPaid, record.discount) },
+        });
+      } catch {
+        /* vouchers are best-effort here; the payment itself must not fail */
+      }
+
+      await tx.feePaymentAllocation.create({
+        data: {
+          schoolId,
+          studentId,
+          feeRecordId: record.id,
+          paymentGroupId,
+          month: entry.month,
+          amount: sliceAmount,
+          discount: discountApplied,
+          paymentMethod: input.payment_method ?? null,
+          receiptNo,
+          markedBy: actorId,
+        },
+      });
+
+      months.push({
+        month: entry.month,
+        record_id: record.id,
+        receipt_no: receiptNo,
+        amount_due: record.amountDue,
+        amount_paid: sliceAmount,
+        discount: discountApplied,
+        balance: balanceOf(record.amountDue, record.amountPaid, record.discount),
+        status: entry.month > anchorMonth && stored === 'paid' ? 'advance' : stored === 'paid' ? 'paid' : 'partial',
+        stored_status: stored,
+      });
+    }
+
+    await tx.auditLog.create({
+      data: {
+        schoolId,
+        actorId,
+        actorType: 'user',
+        action: 'fee.pay_advance',
+        entity: 'fee_record',
+        entityId: months[0]?.record_id ?? null,
+        details: {
+          student_id: studentId,
+          payment_group_id: paymentGroupId,
+          months: months.map((m) => m.month),
+          amount_paid: amount,
+          discount,
+          payment_method: input.payment_method ?? null,
+          payer_reference: input.receipt ?? null,
+          receipt_no: months[0]?.receipt_no ?? null,
+        },
+      },
+    });
+
+    const klass: any = await tx.class.findFirst({ where: { id: student.classId, schoolId } });
+    return {
+      payment_group_id: paymentGroupId,
+      student_id: student.id,
+      student_name: student.name,
+      class_name: klass ? classDisplayName(klass.name, klass.section) : '(unknown)',
+      total_amount: amount,
+      total_discount: discount,
+      receipt_no: months[0]?.receipt_no ?? '',
+      months,
+      issued_at: new Date().toISOString(),
+    };
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Monthly report
 // ---------------------------------------------------------------------------
@@ -1135,7 +1591,7 @@ export async function rolloverMonth(db: Db, schoolId: string, month: string, act
         amountPaid: 0,
         discount: 0,
         arrears: breakdown.arrears,
-        scholarshipDiscount: 0,
+        scholarshipDiscount: breakdown.scholarship_discount,
         // NOTE: `status` is GENERATED — never written.
       });
     }

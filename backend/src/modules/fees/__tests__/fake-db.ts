@@ -206,6 +206,10 @@ export class FakeDb {
   deletedRecord = new FakeCollection();
   approvalRequest = new FakeCollection();
   rolePermission = new FakeCollection();
+  // Feature batch 2026-12-04.
+  feePaymentAllocation = new FakeCollection();
+  scholarshipAward = new FakeCollection();
+  schoolPoster = new FakeCollection();
 
   constructor(nowFn?: () => Date) {
     if (nowFn) {

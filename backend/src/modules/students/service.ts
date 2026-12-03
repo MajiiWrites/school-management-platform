@@ -18,6 +18,10 @@ export interface StudentInput {
   /** Exact-duplicate override (2026-12-03): set only after the admin
    * saw the "already enrolled" warning and confirmed "add anyway". */
   allow_exact_duplicate?: boolean;
+  /** Student photo (2026-12-04, item 6): a compressed data URL, or
+   * null/'' to remove it. Validated by isValidPhotoDataUrl (route
+   * schema); never written to change history (changeView excludes it). */
+  photo_url?: string | null;
   // Messaging Center wiring (2026-11-20): parent email for email delivery
   // when the admin does not type an address per send.
   parent_email?: string | null;
@@ -38,7 +42,23 @@ function toISODate(d: Date | string | null | undefined): string | null {
   return new Date(d).toISOString().slice(0, 10);
 }
 
-export function toPublicStudent(s: any): Record<string, unknown> {
+// --- Student photo (2026-12-04, item 6) ----------------------------------
+// Storage follows the school-logo data-URL precedent: the browser
+// compresses to <=200KB and stores a data URL on the student record.
+// The DB column CHECK caps the value at 300000 chars; the API cap below
+// (~200KB binary as base64, ~273KB of chars) leaves margin. Only
+// JPEG/PNG/WebP are accepted — HEIC cannot be decoded by browsers, so
+// the client rejects it before upload (see frontend lib/photo.ts).
+/** Max data-URL length accepted for a student photo (~200KB binary). */
+export const PHOTO_DATA_URL_MAX_CHARS = 280_000;
+const PHOTO_DATA_URL_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+/** True for a well-formed JPEG/PNG/WebP base64 data URL within the cap. */
+export function isValidPhotoDataUrl(value: string): boolean {
+  return value.length <= PHOTO_DATA_URL_MAX_CHARS && PHOTO_DATA_URL_RE.test(value);
+}
+
+export function toPublicStudent(s: any, opts?: { includePhoto?: boolean }): Record<string, unknown> {
   // A row whose phone cannot be decrypted (e.g. the encryption key was
   // rotated) used to throw and 500 the whole student list. Show it as
   // unmasked instead — the phone_flag logic below still reports it.
@@ -115,6 +135,12 @@ export function toPublicStudent(s: any): Record<string, unknown> {
     id_card_issued_at: s.idCardIssuedAt ?? null,
     created_at: s.createdAt,
     updated_at: s.updatedAt,
+    // Photo (2026-12-04): lists carry only the boolean — a full data URL
+    // per row would make a 50-row page multi-MB. The single-student GET
+    // (includePhoto) returns the data URL; list thumbnails use
+    // GET /students/:id/photo (decoded bytes, cacheable).
+    has_photo: Boolean(s.photoUrl),
+    ...(opts?.includePhoto ? { photo_url: s.photoUrl ?? null } : {}),
   };
 }
 
@@ -299,6 +325,9 @@ export async function createStudent(db: Db, schoolId: string, classId: string, i
   if (input.gender !== undefined && input.gender !== null && !['male', 'female', 'other'].includes(input.gender)) {
     throw ApiError.validation("gender must be 'male', 'female' or 'other'");
   }
+  if (input.photo_url && !isValidPhotoDataUrl(input.photo_url)) {
+    throw ApiError.validation('Photo must be a JPEG, PNG or WebP image under 200 KB.');
+  }
   let created: any;
   try {
     created = await db.student.create({
@@ -325,6 +354,7 @@ export async function createStudent(db: Db, schoolId: string, classId: string, i
         parent2PhoneEnc: phone2.enc,
         parent2PhoneHash: phone2.hash,
         parent2OptOut: input.parent2_opt_out ?? false,
+        photoUrl: input.photo_url ? input.photo_url : null,
       },
     });
   } catch (err) {
@@ -436,6 +466,12 @@ export async function getStudent(db: Db, schoolId: string, id: string): Promise<
 
 export async function updateStudent(db: Db, schoolId: string, id: string, patch: Partial<StudentInput & { status?: string; class_id?: string }>, actorId?: string): Promise<any> {
   const existing = await getStudent(db, schoolId, id);
+  // Photo guard (defence in depth — the route schema validates first;
+  // approval replay and other callers bypass it): never write a value
+  // the column CHECK would reject.
+  if (patch.photo_url && !isValidPhotoDataUrl(patch.photo_url)) {
+    throw ApiError.validation('Photo must be a JPEG, PNG or WebP image under 200 KB.');
+  }
   const targetClassId = patch.class_id ?? existing.classId;
   if (patch.class_id) await assertClassInSchool(db, schoolId, patch.class_id);
   const name = patch.name !== undefined ? patch.name.trim() : existing.name;
@@ -499,6 +535,10 @@ export async function updateStudent(db: Db, schoolId: string, id: string, patch:
   if (patch.admission_date !== undefined) data.admissionDate = patch.admission_date ? new Date(patch.admission_date) : null;
   if (patch.parent2_name !== undefined) data.parent2Name = patch.parent2_name?.trim() || null;
   if (patch.parent2_opt_out !== undefined) data.parent2OptOut = patch.parent2_opt_out;
+  // Photo (2026-12-04): '' removes the photo; a data URL stores it.
+  // Excluded from changeView/change history by construction (the view
+  // lists its fields explicitly and has no photo field).
+  if (patch.photo_url !== undefined) data.photoUrl = patch.photo_url ? patch.photo_url : null;
   // Snapshot the before-view BEFORE the update: some DB layers mutate the
   // fetched row object in place, which would erase the old values.
   const beforeView = changeView(existing);

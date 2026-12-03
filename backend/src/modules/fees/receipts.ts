@@ -24,6 +24,17 @@ function esc(s: string): string {
 export function renderReceiptHtml(r: ReceiptData): string {
   const statusLabel = r.status === 'paid' ? 'PAID' : r.status === 'partial' ? 'PARTIALLY PAID' : 'UNPAID';
   const statusColor = r.status === 'paid' ? '#14532d' : r.status === 'partial' ? '#92400e' : '#991b1b';
+  // Advance payment (2026-12-04): one receipt covers several months —
+  // list EVERY month with its own status instead of the single-month rows.
+  const monthRows = r.months?.length
+    ? `<tr><th>Month</th><th class=\"num\">Due</th><th class=\"num\">Paid now</th><th>Status</th></tr>` +
+      r.months
+        .map(
+          (m) =>
+            `<tr><td>${esc(monthLabel(m.month))}</td><td class="num">${formatPKR(m.amount_due)}</td><td class="num">${formatPKR(m.amount_paid)}</td><td>${m.status === 'advance' ? 'Advance paid' : m.status === 'paid' ? 'Paid' : 'Partial'}</td></tr>`,
+        )
+        .join('')
+    : null;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -55,13 +66,14 @@ export function renderReceiptHtml(r: ReceiptData): string {
   <div class="row"><span>Receipt No: <strong>${esc(r.receipt_no)}</strong></span><span>Month: <strong>${esc(monthLabel(r.month))}</strong></span></div>
   <div class="row"><span>Student: <strong>${esc(r.student_name)}</strong>${r.roll_no !== null ? ` (Roll ${r.roll_no})` : ''}</span><span>Class: <strong>${esc(r.class_name)}</strong></span></div>
   <table>
-    <tr><th>Description</th><th class="num">Amount</th></tr>
+    ${monthRows ?? `<tr><th>Description</th><th class="num">Amount</th></tr>
     <tr><td>Monthly fee — ${esc(monthLabel(r.month))}</td><td class="num">${formatPKR(r.amount_due)}</td></tr>
     ${r.arrears > 0 ? `<tr><td>Arrears included</td><td class="num">${formatPKR(r.arrears)}</td></tr>` : ''}
     ${r.scholarship_discount > 0 ? `<tr><td>Scholarship discount included</td><td class="num">&minus; ${formatPKR(r.scholarship_discount)}</td></tr>` : ''}
     <tr><td>Discount</td><td class="num">&minus; ${formatPKR(r.discount)}</td></tr>
-    <tr><td>Amount paid${r.payment_method ? ` (${esc(r.payment_method)})` : ''}</td><td class="num">${formatPKR(r.amount_paid)}</td></tr>
+    <tr><td>Amount paid${r.payment_method ? ` (${esc(r.payment_method)})` : ''}</td><td class="num">${formatPKR(r.amount_paid)}</td></tr>`}
     <tr class="total"><td>Balance due</td><td class="num">${formatPKR(r.balance)}</td></tr>
+    ${r.months?.length ? `<tr class="total"><td>Total paid in this payment${r.payment_method ? ` (${esc(r.payment_method)})` : ''}</td><td class="num" colspan="3">${formatPKR(r.amount_paid)}</td></tr>` : ''}
   </table>
   <div class="row"><span>Paid on: ${r.paid_at ? esc(new Date(r.paid_at).toLocaleDateString('en-GB', { timeZone: 'Asia/Karachi' })) : '—'}</span><span>Issued: ${esc(new Date(r.issued_at).toLocaleDateString('en-GB', { timeZone: 'Asia/Karachi' }))}</span></div>
   <div class="sig"><span>Received by</span><span>Parent / Guardian</span></div>

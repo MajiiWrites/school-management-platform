@@ -15,6 +15,46 @@ export interface PayFeeInput {
   scholarship_discount?: number; // PKR — folded into amount_due at record creation (v2)
 }
 
+export interface AdvancePayInput {
+  /** Anchor month (YYYY-MM). Defaults to the school-local current month. */
+  month?: string;
+  amount_paid: number; // PKR, integer > 0 — may cover many months
+  discount?: number; // PKR, integer >= 0, default 0 — applied to the first month only
+  payment_method?: string;
+  receipt?: string; // optional payer reference / note (audit log only)
+}
+
+export type AdvanceMonthStatus = 'paid' | 'partial' | 'advance';
+
+export interface AdvanceMonthSlice {
+  month: string;
+  record_id: string;
+  receipt_no: string;
+  amount_due: number;
+  /** Amount of THIS payment applied to the month (not the record total). */
+  amount_paid: number;
+  discount: number;
+  /** Remaining balance on the record after this payment. */
+  balance: number;
+  /** Display status for this payment: a fully covered FUTURE month is
+   * 'advance'; the stored GENERATED status is in stored_status. */
+  status: AdvanceMonthStatus;
+  stored_status: FeeStatus;
+}
+
+export interface AdvancePaymentResult {
+  payment_group_id: string;
+  student_id: string;
+  student_name: string;
+  class_name: string;
+  total_amount: number;
+  total_discount: number;
+  /** First slice's receipt number (back-compat with the single-month receipt shape). */
+  receipt_no: string;
+  months: AdvanceMonthSlice[];
+  issued_at: string;
+}
+
 export interface FeeStructureInput {
   class_id: string;
   monthly_amount: number; // PKR, integer > 0
@@ -93,6 +133,9 @@ export interface ReceiptData {
   issued_at: string; // ISO timestamp of receipt generation
   arrears: number; // carried-forward dues included in amount_due
   scholarship_discount: number; // scholarship folded into amount_due
+  /** Advance payment (2026-12-04): per-month breakdown of one payment. */
+  months?: AdvanceMonthSlice[];
+  payment_group_id?: string;
 }
 
 export interface FeeStructureView {

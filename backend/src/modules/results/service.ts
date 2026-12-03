@@ -27,6 +27,7 @@ import { runOcr } from '../ocr/ocr-engine';
 import { parseResultSheet, type ParsedResultRow } from '../ocr/resultSheets';
 import { exportPdf, exportXlsx } from '../reports/service';
 import { validateExamType } from '../exams/service';
+import { refreshAwardsForExam } from '../scholarships/service';
 import type { Db } from '../../lib/db';
 
 export const DEFAULT_PASS_PERCENTAGE = 33;
@@ -288,6 +289,24 @@ export async function linkStudentForRow(
   return { studentId: null, method: null, mismatch: false };
 }
 
+/** Scholarships (2026-12-04): best-effort cycle refresh after a results
+ * save. A scholarship failure is audit-logged and never breaks the save. */
+async function refreshScholarshipsBestEffort(
+  db: Db,
+  schoolId: string,
+  examId: string,
+  classId: string,
+  actorId?: string | null,
+): Promise<void> {
+  try {
+    await refreshAwardsForExam(db, schoolId, examId, classId, actorId);
+  } catch (err) {
+    try {
+      await writeAudit(db, { schoolId, actorId: actorId ?? null, actorType: 'user', action: 'scholarship.refresh_failed', entity: 'exam', entityId: examId, details: { class_id: classId, error: (err as Error).message } });
+    } catch { /* never break the results save */ }
+  }
+}
+
 /** Dense-rank positions within (exam, class) by percentage desc; ties share a position. */
 export async function recomputePositions(db: Db, schoolId: string, examId: string, classId: string): Promise<void> {
   const rows = await db.result.findMany({ where: { schoolId, examId, classId, deletedAt: null } });
@@ -503,6 +522,10 @@ export async function saveResultRows(
     if (flags.length > 0) out.flagged.push({ roll_no: row.roll_no, flags });
   }
   await recomputePositions(db, schoolId, input.exam_id, input.class_id);
+  // Scholarships (2026-12-04): a mid-term/annual save starts a new
+  // scholarship cycle for this class. Best-effort — a scholarship
+  // failure must never break saving results; it is audit-logged.
+  await refreshScholarshipsBestEffort(db, schoolId, input.exam_id, input.class_id, actorId);
   if (input.result_sheet_id) {
     await db.resultSheet.update({ where: { id: input.result_sheet_id }, data: { status: 'saved' } });
   }
@@ -622,6 +645,9 @@ export async function updateResult(
   await writeChangeLogs(db, { schoolId, actorId: actorId ?? null, entity: 'result', entityId: id, before: beforeView, after: resultChangeView(updated) });
   await writeAudit(db, { schoolId, actorId: actorId ?? null, actorType: 'user', action: 'result.update', entity: 'result', entityId: id, details: { roll_no: merged.roll_no } });
   await recomputePositions(db, schoolId, existing.examId, existing.classId);
+  // Scholarships (2026-12-04): a corrected mark can change the toppers —
+  // refresh the cycle best-effort, like saveResultRows.
+  await refreshScholarshipsBestEffort(db, schoolId, existing.examId, existing.classId, actorId);
   return db.result.findFirst({ where: { id, schoolId, deletedAt: null } });
 }
 

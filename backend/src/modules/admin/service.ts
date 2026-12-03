@@ -149,6 +149,11 @@ const SETTING_KEYS = [
   'language',
   // 6D: idle/session timeout in minutes (default 120, min 15, max 1440).
   'session_timeout_minutes',
+  // Scholarships (2026-12-04): auto-list policy for Fees > Scholarships.
+  'scholarship_enabled',
+  'scholarship_top_n_3_5',
+  'scholarship_top_n_6_10',
+  'scholarship_default_pct',
 ] as const;
 
 export function validateSettings(patch: Record<string, unknown>): Record<string, unknown> {
@@ -233,6 +238,24 @@ export function validateSettings(patch: Record<string, unknown>): Record<string,
         }
         out[key] = value;
         break;
+      // Scholarships (2026-12-04).
+      case 'scholarship_enabled':
+        if (typeof value !== 'boolean') throw ApiError.validation('scholarship_enabled must be a boolean');
+        out[key] = value;
+        break;
+      case 'scholarship_top_n_3_5':
+      case 'scholarship_top_n_6_10':
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 10) {
+          throw ApiError.validation(`${key} must be a whole number from 1 to 10`);
+        }
+        out[key] = value;
+        break;
+      case 'scholarship_default_pct':
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 100) {
+          throw ApiError.validation('scholarship_default_pct must be a whole number from 0 to 100');
+        }
+        out[key] = value;
+        break;
     }
   }
   return out;
@@ -282,6 +305,12 @@ export async function getSettings(db: Db, schoolId: string): Promise<Record<stri
     logo_url: '',
     language: 'en',
     ...settings,
+    // AI/Poster (2026-12-04): STATUS ONLY, derived at read time from the
+    // Render env var — never stored in settings JSON and never accepted
+    // by PATCH (not in SETTING_KEYS). Placed AFTER the ...settings spread
+    // so a stored value can never shadow it. The key itself is never
+    // returned, logged, or included in any response.
+    gemini_configured: Boolean(process.env.GEMINI_API_KEY),
     // Registration profile — row wins over any legacy settings JSON.
     school_address: (school as any).address ?? (settings.school_address as string | undefined) ?? '',
     tehsil: (school as any).tehsil ?? null,
