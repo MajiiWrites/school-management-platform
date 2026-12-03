@@ -1,13 +1,13 @@
-// Vision-LLM prep for student-list photo OCR (2026-12-03, Majid's Part 1
-// spec). KEY-INDEPENDENT PREP ONLY (HOLD H3): no provider is called from
-// this file, no API key appears anywhere, and no live call exists. The
-// future provider wiring is a single function — `runVisionModel`, to be
-// added here after the provider + key decision — injected into
-// OcrService as the `runVision` opt. Until then the Tesseract path is
-// untouched and the vision branch is unreachable in production (no
-// `runVision` is injected by the router).
+// Vision-LLM OCR for student-list photos (2026-12-03, Majid's Part 1
+// spec; provider decision 2026-12-03 21:52 PKT: Gemini, free tier).
+// The LIVE call lives in exactly one function — `runVisionModel` below
+// — and the key comes ONLY from the GEMINI_API_KEY environment
+// variable (Render env, set by Majid; never in code, chat, or files).
+// The router injects the runner only when the key is present, so
+// without a key the Tesseract path runs exactly as before. The model
+// name is overridable via GEMINI_VISION_MODEL without a code change.
 //
-// Design (all decisions key-independent):
+// Design (unchanged from the prep):
 // - Vision input is NOT the Tesseract prep: colour JPEG, EXIF-rotated,
 //   2000px cap, NO OSD deskew (the OSD >= 1 flip is a proven root cause
 //   of the 15-junk-row failure; a vision model reads orientation
@@ -30,8 +30,8 @@
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { unlink } from 'node:fs/promises';
+import { join, extname } from 'node:path';
+import { unlink, readFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import {
   assignSerialRolls,
@@ -261,4 +261,199 @@ export function assessVisionRead(
     );
   }
   return { gate: 'ok', warnings };
+}
+
+// ---------------------------------------------------------------------------
+// Live Gemini call (H3, decided 2026-12-03: Gemini free tier). This is
+// the ONLY place a provider is called. The key is read from the
+// GEMINI_API_KEY environment variable at call time and is never
+// logged, never included in any error, and never leaves this process
+// except as the auth header of the provider request itself.
+// ---------------------------------------------------------------------------
+
+/** Environment variable carrying the Gemini API key (Render env). */
+export const VISION_API_KEY_ENV = 'GEMINI_API_KEY';
+/** Environment variable overriding the vision model id. */
+export const VISION_MODEL_ENV = 'GEMINI_VISION_MODEL';
+/** Default vision model. Verify against the provider's model list if
+ * the smoke test 404s — change GEMINI_VISION_MODEL, no code change. */
+export const VISION_DEFAULT_MODEL = 'gemini-3.5-flash';
+
+const VISION_REQUEST_TIMEOUT_MS = 60_000;
+const VISION_MAX_ATTEMPTS = 3;
+
+/** The key is missing/unset: a config failure, never a photo failure. */
+export class VisionConfigError extends Error {
+  constructor() {
+    super(`Vision OCR is not configured: ${VISION_API_KEY_ENV} is not set.`);
+    this.name = 'VisionConfigError';
+  }
+}
+
+/** The provider refused or failed the call (transport/rate-limit). */
+export class VisionProviderError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'VisionProviderError';
+  }
+}
+
+/**
+ * The exact spec rules, as the model prompt. Mirrors the ingestion
+ * rules in this file so the model's output needs no second-guessing:
+ * verbatim spelling, one written line = one row, column meanings,
+ * unreadable phone -> null (never guessed).
+ */
+export const VISION_MODEL_PROMPT = [
+  'Read this photo of a handwritten or printed student list. Return ONLY the JSON described by the response schema — no other text.',
+  '',
+  'Rules:',
+  '- Copy every name EXACTLY as written (English, Urdu, or Roman Urdu). Never correct, translate, or re-spell a name.',
+  '- One written line is one row. Never invent, split, or duplicate a row.',
+  '- Columns: with 2 columns the columns are Name + Phone; with 3 columns they are Name + Parent Name + Phone.',
+  '- If a phone number cannot be read clearly, set phone to null. Never guess or complete a number.',
+  '- roll is the written serial number if one is visible, otherwise null.',
+  '- confidence is your 0-to-1 confidence for that row (below 0.7 means unsure).',
+].join('\n');
+
+const VISION_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    rows: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          name: { type: 'STRING' },
+          parent_name: { type: 'STRING' },
+          phone: { type: 'STRING' },
+          roll: { type: 'INTEGER' },
+          confidence: { type: 'NUMBER' },
+        },
+        required: ['name'],
+      },
+    },
+  },
+  required: ['rows'],
+};
+
+function visionMimeType(filePath: string): string {
+  const ext = extname(filePath).toLowerCase();
+  if (ext === '.png') return 'image/png';
+  if (ext === '.webp') return 'image/webp';
+  if (ext === '.heic') return 'image/heic';
+  if (ext === '.heif') return 'image/heif';
+  return 'image/jpeg';
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function providerMessage(bodyText: string): string | null {
+  try {
+    const parsed = JSON.parse(bodyText) as { error?: { message?: unknown } };
+    return typeof parsed.error?.message === 'string' ? parsed.error.message.slice(0, 200) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Call the Gemini vision model with the prepared image and return the
+ * model's RAW response: the parsed JSON object on success, or the raw
+ * text when the model did not return parseable JSON (the service's
+ * parseVisionResponse then turns that into the unreadable outcome —
+ * a malformed model reply is never thrown as a provider failure).
+ * Provider/config/transport failures throw VisionConfigError /
+ * VisionProviderError and mark the upload 'failed' upstream.
+ */
+export async function runVisionModel(preparedPath: string): Promise<unknown> {
+  const apiKey = process.env[VISION_API_KEY_ENV];
+  if (!apiKey) throw new VisionConfigError();
+  const model = process.env[VISION_MODEL_ENV] || VISION_DEFAULT_MODEL;
+  const imageBase64 = (await readFile(preparedPath)).toString('base64');
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const body = JSON.stringify({
+    contents: [
+      {
+        parts: [
+          { text: VISION_MODEL_PROMPT },
+          { inline_data: { mime_type: visionMimeType(preparedPath), data: imageBase64 } },
+        ],
+      },
+    ],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: VISION_RESPONSE_SCHEMA,
+      temperature: 0,
+      maxOutputTokens: 8192,
+    },
+  });
+
+  let lastError: Error | null = null;
+  for (let attempt = 1; attempt <= VISION_MAX_ATTEMPTS; attempt += 1) {
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body,
+        signal: AbortSignal.timeout(VISION_REQUEST_TIMEOUT_MS),
+      });
+    } catch (err) {
+      // Transport failure (DNS, socket, timeout): retryable.
+      lastError = new VisionProviderError(`Vision provider request failed: ${err instanceof Error ? err.message : 'network error'}`);
+      if (attempt < VISION_MAX_ATTEMPTS) await sleep(2000 * attempt);
+      continue;
+    }
+    const text = await res.text();
+    if (res.ok) {
+      let envelope: { candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> }; finishReason?: string }>; promptFeedback?: { blockReason?: string } };
+      try {
+        envelope = JSON.parse(text) as typeof envelope;
+      } catch {
+        return text;
+      }
+      if (envelope.promptFeedback?.blockReason) {
+        throw new VisionProviderError(`Vision provider refused the image (${envelope.promptFeedback.blockReason}).`);
+      }
+      const candidate = envelope.candidates?.[0];
+      const partText = candidate?.content?.parts?.[0]?.text;
+      if (typeof partText !== 'string') {
+        throw new VisionProviderError(
+          `Vision provider returned no readable text${candidate?.finishReason ? ` (finishReason ${candidate.finishReason})` : ''}.`,
+        );
+      }
+      try {
+        return JSON.parse(partText);
+      } catch {
+        return partText;
+      }
+    }
+    const detail = providerMessage(text);
+    const message = `Vision provider returned HTTP ${res.status}${detail ? `: ${detail}` : ''}.`;
+    if (res.status === 429 || res.status >= 500) {
+      lastError = new VisionProviderError(message);
+      if (attempt < VISION_MAX_ATTEMPTS) {
+        const retryAfter = Number(res.headers.get('retry-after'));
+        const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 20_000) : 2000 * attempt;
+        await sleep(waitMs);
+        continue;
+      }
+      throw lastError;
+    }
+    throw new VisionProviderError(message);
+  }
+  throw lastError ?? new VisionProviderError('Vision provider request failed.');
+}
+
+/**
+ * The runner the router injects into OcrService: present only when the
+ * key is configured, so without a key the Tesseract path runs exactly
+ * as before and no provider call can happen.
+ */
+export function createVisionRunner(): ((preparedPath: string) => Promise<unknown>) | undefined {
+  if (!process.env[VISION_API_KEY_ENV]) return undefined;
+  return runVisionModel;
 }

@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { OcrService, OcrUnavailableError, type OcrDb } from './service.js';
+import { createVisionRunner } from './vision.js';
 import { requireAdminOrClerk } from '../../middleware/rbac.js';
 
 export interface AuthedRequest extends Request {
@@ -54,7 +55,13 @@ function isHttpError(err: unknown): err is Error & { status?: number; code?: str
 export function createOcrRouter(deps: OcrRouterDeps): Router {
   const uploadDir = path.resolve(deps.uploadDir ?? process.env.UPLOAD_DIR ?? './uploads/ocr');
   fs.mkdirSync(uploadDir, { recursive: true });
-  const service = new OcrService(deps.db, { encryptPhone: deps.encryptPhone });
+  const runVision = createVisionRunner();
+  const service = new OcrService(deps.db, {
+    encryptPhone: deps.encryptPhone,
+    // Vision branch (Gemini) only when GEMINI_API_KEY is configured;
+    // without it the Tesseract path runs exactly as before.
+    ...(runVision ? { runVision } : {}),
+  });
 
   const storage = multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, uploadDir),
