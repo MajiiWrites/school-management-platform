@@ -8,9 +8,11 @@ import type { Db } from '../../lib/db';
 import {
   PosterConfigError,
   PosterPolishError,
+  assertPosterImage,
   createPoster,
   deletePoster,
   geminiConfigured,
+  isValidPosterImage,
   listPosters,
   normalizeDesign,
   polishPosterText,
@@ -113,6 +115,23 @@ describe('normalizeDesign', () => {
     expect(d.history![0].title).toBe('t2');
     expect(d.original).toEqual({ title: 'o', body: 'ob' });
   });
+  it('keeps the result template and valid custom fields, drops invalid ones', () => {
+    const img = 'data:image/jpeg;base64,' + 'A'.repeat(10);
+    const d = normalizeDesign({ template: 'result', size: '1:1', accentColor: '#1D4ED8', imageUrl: img });
+    expect(d).toEqual({ template: 'result', size: '1:1', accentColor: '#1d4ed8', imageUrl: img });
+    expect(normalizeDesign({ accentColor: 'red' })).toEqual({ template: 'announcement', size: '4:5' });
+    expect(normalizeDesign({ accentColor: '#12345' })).toEqual({ template: 'announcement', size: '4:5' });
+    expect(normalizeDesign({ imageUrl: 'data:image/gif;base64,AAAA' })).toEqual({ template: 'announcement', size: '4:5' });
+    expect(normalizeDesign({ imageUrl: '' })).toEqual({ template: 'announcement', size: '4:5' });
+  });
+  it('rejects an oversize custom image instead of silently dropping it', () => {
+    const big = 'data:image/jpeg;base64,' + 'A'.repeat(280_001);
+    expect(isValidPosterImage(big)).toBe(false);
+    expect(() => assertPosterImage({ imageUrl: big })).toThrow('under 200 KB');
+    expect(() => assertPosterImage({ imageUrl: 'data:image/gif;base64,AAAA' })).toThrow('under 200 KB');
+    expect(() => assertPosterImage({ imageUrl: '' })).not.toThrow();
+    expect(() => assertPosterImage({})).not.toThrow();
+  });
 });
 
 describe('geminiConfigured', () => {
@@ -186,6 +205,22 @@ describe('createPoster', () => {
       createPoster(db, 'school-1', null, { title: 't', body: 'b', polish: true }),
     ).rejects.toThrow('not connected');
   });
+
+  it('persists a custom design (result template, accent, image) and rejects an oversize image', async () => {
+    const { db, posters } = makeDb();
+    const img = 'data:image/jpeg;base64,' + 'A'.repeat(10);
+    const { poster } = await createPoster(db, 'school-1', 'admin-1', {
+      title: 'Topper Result',
+      body: 'Maryam Bibi — 274/300',
+      design: { template: 'result', size: '1:1', accentColor: '#1D4ED8', imageUrl: img },
+    });
+    expect(poster.design).toEqual({ template: 'result', size: '1:1', accentColor: '#1d4ed8', imageUrl: img });
+    expect(posters.rows).toHaveLength(1);
+    const big = 'data:image/jpeg;base64,' + 'A'.repeat(280_001);
+    await expect(
+      createPoster(db, 'school-1', 'admin-1', { title: 't', body: 'b', design: { imageUrl: big } }),
+    ).rejects.toThrow('under 200 KB');
+  });
 });
 
 describe('polishPosterText', () => {
@@ -257,6 +292,22 @@ describe('update / regenerate / delete / list', () => {
     expect(updated.body).toBe('Body');
     expect(updated.design).toEqual({ template: 'event', size: '1:1' });
     await expect(updatePoster(db, 'school-2', poster.id, { title: 'x' })).rejects.toThrow('not found');
+  });
+
+  it('keeps a stored custom image when the patch omits it, clears it on an empty string', async () => {
+    const { db } = makeDb();
+    const img = 'data:image/png;base64,' + 'A'.repeat(10);
+    const { poster } = await createPoster(db, 'school-1', null, {
+      title: 'T',
+      body: 'B',
+      design: { template: 'result', accentColor: '#B45309', imageUrl: img },
+    });
+    const kept = await updatePoster(db, 'school-1', poster.id, { design: { template: 'announcement' } });
+    expect(kept.design.imageUrl).toBe(img);
+    expect(kept.design.accentColor).toBe('#b45309');
+    const cleared = await updatePoster(db, 'school-1', poster.id, { design: { imageUrl: '' } });
+    expect(cleared.design.imageUrl).toBeUndefined();
+    expect(cleared.design.template).toBe('announcement');
   });
 
   it('regenerates with polish, keeps history and original', async () => {

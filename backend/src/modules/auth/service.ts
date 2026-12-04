@@ -84,6 +84,11 @@ export interface PublicUser {
   email: string;
   role: string;
   school_id: string;
+  /** The user's own name (2026-12-04 follow-up, Admin profile page).
+   * The User.name column existed but was never serialised, so the
+   * logged-in admin's name was unavailable to the frontend. Null for
+   * users created before names were recorded. */
+  name: string | null;
   email_verified: boolean;
   /** Phase 1: outcome of the last verification-mail send ('pending' =
    * in flight / never attempted, 'sent', 'failed'). The dashboard
@@ -101,6 +106,7 @@ export function toPublicUser(u: any): PublicUser {
     email: u.email,
     role: u.role,
     school_id: u.schoolId,
+    name: u.name ?? null,
     email_verified: u.emailVerified,
     email_verification_status: status === 'sent' || status === 'failed' ? status : 'pending',
     totp_enabled: u.totpEnabled ?? false,

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { getDb } from '../../lib/db';
 import { parseBody, uuidSchema, dateSchema, monthSchema } from '../../lib/validate';
-import { asyncHandler } from '../../lib/errors';
+import { asyncHandler, ApiError } from '../../lib/errors';
 import { authenticate } from '../../middleware/auth';
 import { requireSchool, schoolIdOf } from '../../middleware/tenant';
 import { requireAdminOrClerk } from '../../middleware/rbac';
@@ -30,6 +30,16 @@ const staffBody = z.object({
   subjects: z.array(z.string()).optional(),
   salary_monthly: z.number().int().min(0).optional().nullable(),
   cnic: z.string().optional().nullable(),
+  // Staff photo (2026-12-04 follow-up, item 4): compressed data URL
+  // (JPEG/PNG/WebP, <=200KB binary). '' clears the photo. The route
+  // schema is the first validation point; the service re-checks
+  // (approval replay).
+  photo_url: z
+    .string()
+    .max(service.PHOTO_DATA_URL_MAX_CHARS)
+    .refine((v) => v === '' || service.isValidPhotoDataUrl(v), 'Photo must be a JPEG, PNG or WebP image under 200 KB')
+    .optional()
+    .nullable(),
 });
 
 // --- Teacher photo parse -------------------------------------------------------
@@ -102,6 +112,30 @@ staffRouter.post(
     if (await queueIfClerk(req, res, { actionType: 'create', entity: 'staff', payload: body })) return;
     const created = await service.createStaff(getDb(), schoolIdOf(req), body as any, req.user!.sub);
     res.status(201).json({ ok: true, data: created });
+  }),
+);
+
+staffRouter.get(
+  '/staff/:id/photo',
+  asyncHandler(async (req, res) => {
+    // Staff photo bytes (2026-12-04 follow-up, item 4): mirrors
+    // GET /students/:id/photo — the list shows a thumbnail per row
+    // without hauling a data URL per row through the list JSON.
+    // School-scoped + authenticated; 404 when no photo (or malformed).
+    const { id } = parseBody(z.object({ id: uuidSchema }), req.params);
+    const row: any = await getDb().staff.findFirst({ where: { id, schoolId: schoolIdOf(req) } });
+    if (!row) {
+      res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Staff member not found' } });
+      return;
+    }
+    const dataUrl = (row as { photoUrl?: string | null }).photoUrl;
+    const m = typeof dataUrl === 'string' ? /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUrl) : null;
+    if (!m) throw ApiError.notFound('No photo for this staff member');
+    const buf = Buffer.from(m[2], 'base64');
+    res.setHeader('Content-Type', m[1]);
+    res.setHeader('Content-Length', String(buf.length));
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.send(buf);
   }),
 );
 

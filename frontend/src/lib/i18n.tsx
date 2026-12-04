@@ -40,6 +40,9 @@ const NAV_LABELS: Record<string, { en: string; ur: string }> = {
   help: { en: 'Help', ur: 'مدد' },
   // Posters (2026-12-04): AI poster / ad page — non-main nav entry.
   posters: { en: 'Posters', ur: 'پوسٹر' },
+  // Admin profile (2026-12-04 follow-up): the admin's own data +
+  // school details — non-main nav entry.
+  'admin-profile': { en: 'My profile', ur: 'میری پروفائل' },
   security: { en: 'Security', ur: 'سیکیورٹی' },
   approvals: { en: 'Approval Queue', ur: 'منظوری کی قطار' },
   // D1: Recycle Bin + Change History nav labels.

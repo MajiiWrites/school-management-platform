@@ -37,6 +37,7 @@ const AdmissionsPage = lazy(() => import('./pages/Admissions'));
 const HomeworkPage = lazy(() => import('./pages/Homework'));
 const SettingsPage = lazy(() => import('./pages/Settings'));
 const PostersPage = lazy(() => import('./pages/Posters'));
+const AdminPage = lazy(() => import('./pages/AdminPage'));
 const ReportsPage = lazy(() => import('./pages/Reports'));
 // 6C-2 pages: expenses, announcements, events, certificates, notifications.
 const ExpensesPage = lazy(() => import('./pages/Expenses'));
@@ -299,6 +300,16 @@ export default function App() {
             element={
               <RequireAdmin>
                 <PostersPage />
+              </RequireAdmin>
+            }
+          />
+          {/* Admin profile (2026-12-04 follow-up, item 4b): the admin's
+              own data + school details, display-only (admin only) */}
+          <Route
+            path="admin"
+            element={
+              <RequireAdmin>
+                <AdminPage />
               </RequireAdmin>
             }
           />

@@ -154,11 +154,39 @@ const SETTING_KEYS = [
   'scholarship_top_n_3_5',
   'scholarship_top_n_6_10',
   'scholarship_default_pct',
+  // Per-position defaults (2026-12-04 follow-up): 1st/2nd/3rd place %.
+  'scholarship_pct_1',
+  'scholarship_pct_2',
+  'scholarship_pct_3',
 ] as const;
+
+/**
+ * Keys a GET /settings response carries that are NOT editable settings
+ * and must never be persisted: derived status (gemini_configured),
+ * read-only registration profile fields, and archived_session_ids
+ * (written directly by the sessions module, surfaced via the spread).
+ * validateSettings IGNORES them instead of rejecting the whole PATCH —
+ * a save echoed from a GET response must never fail because of them
+ * (2026-12-04: "Unknown setting: gemini_configured" blocked every
+ * Settings save, including logo uploads). Genuinely unknown keys still
+ * throw, so the typo guard is preserved.
+ */
+const READONLY_SETTING_KEYS = new Set([
+  'gemini_configured',
+  'tehsil',
+  'district',
+  'province',
+  'category',
+  'org_type',
+  'admin_name',
+  'admin_phone_masked',
+  'archived_session_ids',
+]);
 
 export function validateSettings(patch: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(patch)) {
+    if (READONLY_SETTING_KEYS.has(key)) continue; // derived/read-only: ignore, never persist
     if (!(SETTING_KEYS as readonly string[]).includes(key)) {
       throw ApiError.validation(`Unknown setting: ${key}`);
     }
@@ -256,6 +284,14 @@ export function validateSettings(patch: Record<string, unknown>): Record<string,
         }
         out[key] = value;
         break;
+      case 'scholarship_pct_1':
+      case 'scholarship_pct_2':
+      case 'scholarship_pct_3':
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 100) {
+          throw ApiError.validation(`${key} must be a whole number from 0 to 100`);
+        }
+        out[key] = value;
+        break;
     }
   }
   return out;
@@ -307,9 +343,11 @@ export async function getSettings(db: Db, schoolId: string): Promise<Record<stri
     ...settings,
     // AI/Poster (2026-12-04): STATUS ONLY, derived at read time from the
     // Render env var — never stored in settings JSON and never accepted
-    // by PATCH (not in SETTING_KEYS). Placed AFTER the ...settings spread
-    // so a stored value can never shadow it. The key itself is never
-    // returned, logged, or included in any response.
+    // by PATCH (not in SETTING_KEYS; validateSettings ignores it).
+    // Placed AFTER the ...settings spread so a stored value can never
+    // shadow it. The boolean IS returned in the GET response (that is
+    // the whole point of a status flag) — callers must not echo it
+    // back as an edit; the backend tolerates it if they do.
     gemini_configured: Boolean(process.env.GEMINI_API_KEY),
     // Registration profile — row wins over any legacy settings JSON.
     school_address: (school as any).address ?? (settings.school_address as string | undefined) ?? '',

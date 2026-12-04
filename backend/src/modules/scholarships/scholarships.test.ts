@@ -4,10 +4,12 @@ import { describe, expect, it } from 'vitest';
 import type { Db } from '../../lib/db';
 import {
   classGroupForName,
+  confirmAward,
   createAward,
   getScholarshipPolicy,
   listAwards,
   refreshAwardsForExam,
+  removeAward,
   revokeAward,
   updateAward,
 } from './service';
@@ -77,6 +79,11 @@ class FakeCollection {
     if (!row) throw new Error('update: not found');
     Object.assign(row, data);
     return row;
+  }
+  delete({ where }: any): Row {
+    const idx = this.rows.findIndex((r) => matches(r, where));
+    if (idx < 0) throw new Error('delete: not found');
+    return this.rows.splice(idx, 1)[0];
   }
 }
 
@@ -150,41 +157,42 @@ describe('classGroupForName', () => {
 });
 
 describe('refreshAwardsForExam', () => {
-  it('creates top-3 awards at the policy default and restates untouched fee records', async () => {
-    const { db, fake } = fakeDb();
+  it('proposes top-3 at the per-position defaults and changes NO fee record', async () => {
+    const { db, fake } = fakeDb({ scholarship_pct_1: 80, scholarship_pct_2: 60, scholarship_pct_3: 40 });
     fake.exam.create({ data: { id: 'exam-mid', schoolId: 'school-1', name: 'Midterm', type: 'midterm' } });
     seedResults(fake, 'exam-mid', 'class-4a', [95, 90, 85, 80, 70]);
-    // Untouched November record for the topper: the award must fold in.
+    // Untouched November record for the topper: a results save alone
+    // must NOT fold any scholarship into it.
     fake.feeRecord.create({ data: { id: 'fr-1', schoolId: 'school-1', studentId: 'stu-1', month: '2026-11', amountDue: 2500, amountPaid: 0, discount: 0, arrears: 0, scholarshipDiscount: 0, deletedAt: null } });
-    // Paid record for #2: history is never rewritten.
-    fake.feeRecord.create({ data: { id: 'fr-2', schoolId: 'school-1', studentId: 'stu-2', month: '2026-11', amountDue: 2500, amountPaid: 2500, discount: 0, arrears: 0, scholarshipDiscount: 0, deletedAt: null } });
 
     const res = await refreshAwardsForExam(db, 'school-1', 'exam-mid', 'class-4a', 'admin-1', { now: NOW });
     expect(res.skipped).toBe(false);
     expect(res.group).toBe('3-5');
     expect(res.created).toBe(3);
-    const awards = await listAwards(db, 'school-1', {});
-    expect(awards.map((a) => a.student_id)).toEqual(['stu-1', 'stu-2', 'stu-3']);
-    expect(awards.every((a) => a.percent === 50 && a.amount_pkr === 1250)).toBe(true);
-    expect(awards.every((a) => a.valid_from_month === '2026-11' && a.status === 'active')).toBe(true);
-    expect(awards.map((a) => a.position)).toEqual([1, 2, 3]);
+    expect(res.superseded).toBe(0);
+    // The active list is empty: nothing is forced at results-save time.
+    expect(await listAwards(db, 'school-1', { status: 'active' })).toHaveLength(0);
+    const proposed = await listAwards(db, 'school-1', { status: 'proposed' });
+    expect(proposed.map((a) => a.student_id)).toEqual(['stu-1', 'stu-2', 'stu-3']);
+    expect(proposed.map((a) => a.percent)).toEqual([80, 60, 40]);
+    expect(proposed.map((a) => a.amount_pkr)).toEqual([2000, 1500, 1000]);
+    expect(proposed.every((a) => a.valid_from_month === '2026-11' && a.status === 'proposed')).toBe(true);
+    expect(proposed.map((a) => a.position)).toEqual([1, 2, 3]);
 
     const fr1 = fake.feeRecord.rows.find((r) => r.id === 'fr-1')!;
-    expect(fr1.scholarshipDiscount).toBe(1250);
-    expect(fr1.amountDue).toBe(1250);
-    const fr2 = fake.feeRecord.rows.find((r) => r.id === 'fr-2')!;
-    expect(fr2.scholarshipDiscount).toBe(0);
-    expect(fr2.amountDue).toBe(2500);
+    expect(fr1.scholarshipDiscount).toBe(0);
+    expect(fr1.amountDue).toBe(2500);
   });
 
-  it('includes every student tied at the cutoff position', async () => {
-    const { db, fake } = fakeDb();
+  it('includes every student tied at the cutoff position, all proposed at the 3rd-place default', async () => {
+    const { db, fake } = fakeDb({ scholarship_pct_1: 80, scholarship_pct_2: 60, scholarship_pct_3: 40 });
     fake.exam.create({ data: { id: 'exam-mid', schoolId: 'school-1', name: 'Midterm', type: 'midterm' } });
     seedResults(fake, 'exam-mid', 'class-4a', [95, 92, 90, 90, 70]); // positions 1,2,3,3,4
     const res = await refreshAwardsForExam(db, 'school-1', 'exam-mid', 'class-4a', 'admin-1', { now: NOW });
     expect(res.created).toBe(4);
-    const awards = await listAwards(db, 'school-1', {});
-    expect(awards.map((a) => a.position)).toEqual([1, 2, 3, 3]);
+    const proposed = await listAwards(db, 'school-1', { status: 'proposed' });
+    expect(proposed.map((a) => a.position)).toEqual([1, 2, 3, 3]);
+    expect(proposed.map((a) => a.percent)).toEqual([80, 60, 40, 40]);
   });
 
   it('skips monthly exams, ungrouped classes, and disabled policy', async () => {
@@ -206,39 +214,42 @@ describe('refreshAwardsForExam', () => {
     expect(disabled.fake.scholarshipAward.rows).toHaveLength(0);
   });
 
-  it('respects custom top-N and default percent from settings', async () => {
+  it('respects custom top-N; unset per-position defaults fall back to the single default', async () => {
     const { db, fake } = fakeDb({ scholarship_top_n_3_5: 2, scholarship_default_pct: 100 });
     fake.exam.create({ data: { id: 'exam-mid', schoolId: 'school-1', name: 'Midterm', type: 'midterm' } });
     seedResults(fake, 'exam-mid', 'class-4a', [95, 90, 85, 80]);
     const res = await refreshAwardsForExam(db, 'school-1', 'exam-mid', 'class-4a', 'admin-1', { now: NOW });
     expect(res.created).toBe(2);
-    const awards = await listAwards(db, 'school-1', {});
-    expect(awards.every((a) => a.percent === 100 && a.amount_pkr === 2500)).toBe(true);
+    const proposed = await listAwards(db, 'school-1', { status: 'proposed' });
+    expect(proposed.every((a) => a.percent === 100 && a.amount_pkr === 2500)).toBe(true);
     const policy = await getScholarshipPolicy(db, 'school-1');
     expect(policy.topN35).toBe(2);
     expect(policy.defaultPct).toBe(100);
+    expect(policy.pct1).toBe(100);
+    expect(policy.pct2).toBe(100);
+    expect(policy.pct3).toBe(100);
   });
 
-  it('uses the 6–10 group and its own top-N for class 8', async () => {
+  it('uses the 6–10 group and its own top-N for class 8 (proposed, per-position default)', async () => {
     const { db, fake } = fakeDb({ scholarship_top_n_6_10: 1 });
     fake.exam.create({ data: { id: 'exam-ann', schoolId: 'school-1', name: 'Annual', type: 'annual' } });
     seedResults(fake, 'exam-ann', 'class-8b', [99, 88, 77, 66], 'stu8-');
     const res = await refreshAwardsForExam(db, 'school-1', 'exam-ann', 'class-8b', 'admin-1', { now: NOW });
     expect(res.group).toBe('6-10');
     expect(res.created).toBe(1);
-    const awards = await listAwards(db, 'school-1', {});
-    expect(awards[0].student_id).toBe('stu8-1');
-    expect(awards[0].amount_pkr).toBe(2000); // 50% of 4000
+    const proposed = await listAwards(db, 'school-1', { status: 'proposed' });
+    expect(proposed[0].student_id).toBe('stu8-1');
+    expect(proposed[0].amount_pkr).toBe(2000); // 50% of 4000
   });
 
-  it('a re-save keeps the admin percent, drops dropouts, and a new cycle supersedes the old', async () => {
+  it('a re-save keeps the admin percent on surviving proposals, drops dropouts, and never ends the previous cycle', async () => {
     const { db, fake } = fakeDb();
     fake.exam.create({ data: { id: 'exam-mid', schoolId: 'school-1', name: 'Midterm', type: 'midterm' } });
     seedResults(fake, 'exam-mid', 'class-4a', [95, 90, 85, 80, 70]);
     await refreshAwardsForExam(db, 'school-1', 'exam-mid', 'class-4a', 'admin-1', { now: NOW });
-    const awards = await listAwards(db, 'school-1', {});
-    // Admin sets the topper to 100%.
-    await updateAward(db, 'school-1', awards[0].id, { percent: 100 }, 'admin-1');
+    const proposed = await listAwards(db, 'school-1', { status: 'proposed' });
+    // Admin sets the topper's proposal to 100% before confirming.
+    await updateAward(db, 'school-1', proposed[0].id, { percent: 100 }, 'admin-1');
     // Marks corrected: stu-3 drops to 5th, stu-4 enters top 3.
     for (const r of fake.result.rows) {
       if (r.studentId === 'stu-3') r.percentage = 60;
@@ -248,24 +259,22 @@ describe('refreshAwardsForExam', () => {
     const again = await refreshAwardsForExam(db, 'school-1', 'exam-mid', 'class-4a', 'admin-1', { now: NOW });
     expect(again.updated).toBe(2); // stu-1, stu-2 stay
     expect(again.created).toBe(1); // stu-4 enters
-    expect(again.superseded).toBe(1); // stu-3 drops out
-    const active = await listAwards(db, 'school-1', { status: 'active' });
-    expect(active.map((a) => a.student_id).sort()).toEqual(['stu-1', 'stu-2', 'stu-4']);
-    expect(active.find((a) => a.student_id === 'stu-1')!.percent).toBe(100); // admin choice kept
-    expect(active.find((a) => a.student_id === 'stu-1')!.amount_pkr).toBe(2500);
-    const dropped = fake.scholarshipAward.rows.find((r) => r.studentId === 'stu-3')!;
-    expect(dropped.status).toBe('superseded');
+    expect(again.superseded).toBe(0); // nothing active is touched
+    const after = await listAwards(db, 'school-1', { status: 'proposed' });
+    expect(after.map((a) => a.student_id).sort()).toEqual(['stu-1', 'stu-2', 'stu-4']);
+    expect(after.find((a) => a.student_id === 'stu-1')!.percent).toBe(100); // admin choice kept
+    expect(after.find((a) => a.student_id === 'stu-1')!.amount_pkr).toBe(2500);
+    expect(await listAwards(db, 'school-1', { status: 'active' })).toHaveLength(0);
+    expect(fake.scholarshipAward.rows.find((r) => r.studentId === 'stu-3')).toBeUndefined(); // dropout removed
 
-    // Annual cycle supersedes the midterm awards.
+    // An annual save proposes its own candidates and supersedes NOTHING:
+    // the previous cycle ends only when the admin confirms.
     fake.exam.create({ data: { id: 'exam-ann', schoolId: 'school-1', name: 'Annual', type: 'annual' } });
     seedResults(fake, 'exam-ann', 'class-4a', [91, 89, 87, 86, 84]);
     const annual = await refreshAwardsForExam(db, 'school-1', 'exam-ann', 'class-4a', 'admin-1', { now: NOW });
     expect(annual.created).toBe(3);
-    // All 3 active midterm awards end: stu-1/stu-2 get annual awards,
-    // stu-4 (not a topper this cycle) is superseded without replacement.
-    expect(annual.superseded).toBe(3);
-    const midtermLeft = fake.scholarshipAward.rows.filter((r) => r.examId === 'exam-mid' && r.status === 'active');
-    expect(midtermLeft).toHaveLength(0);
+    expect(annual.superseded).toBe(0);
+    expect((await listAwards(db, 'school-1', { status: 'proposed' })).filter((a) => a.exam_id === 'exam-mid')).toHaveLength(3);
   });
 
   it('skips students with no fee structure, listed in skipped_students', async () => {
@@ -278,6 +287,105 @@ describe('refreshAwardsForExam', () => {
     expect(res.created).toBe(0);
     expect(res.skipped_students).toHaveLength(1);
     expect(fake.scholarshipAward.rows).toHaveLength(0);
+  });
+});
+
+describe('proposal confirm/discard (2026-12-04 follow-up)', () => {
+  async function proposeThree(settings: Record<string, unknown> = {}) {
+    const { db, fake } = fakeDb(settings);
+    fake.exam.create({ data: { id: 'exam-mid', schoolId: 'school-1', name: 'Midterm', type: 'midterm' } });
+    seedResults(fake, 'exam-mid', 'class-4a', [95, 90, 85, 80, 70]);
+    fake.feeRecord.create({ data: { id: 'fr-1', schoolId: 'school-1', studentId: 'stu-1', month: '2026-11', amountDue: 2500, amountPaid: 0, discount: 0, arrears: 0, scholarshipDiscount: 0, deletedAt: null } });
+    await refreshAwardsForExam(db, 'school-1', 'exam-mid', 'class-4a', 'admin-1', { now: NOW });
+    return { db, fake };
+  }
+
+  it('confirm-only-topper: only the confirmed award affects fees', async () => {
+    const { db, fake } = await proposeThree({ scholarship_pct_1: 80, scholarship_pct_2: 60, scholarship_pct_3: 40 });
+    const proposed = await listAwards(db, 'school-1', { status: 'proposed' });
+    const confirmed = await confirmAward(db, 'school-1', proposed[0].id, { percent: 90 }, 'admin-1', { now: NOW });
+    expect(confirmed.status).toBe('active');
+    expect(confirmed.percent).toBe(90);
+    expect(confirmed.amount_pkr).toBe(2250); // 90% of 2500
+    const fr1 = fake.feeRecord.rows.find((r) => r.id === 'fr-1')!;
+    expect(fr1.scholarshipDiscount).toBe(2250);
+    expect(fr1.amountDue).toBe(250);
+    // The other two stay proposed with no fee effect.
+    expect((await listAwards(db, 'school-1', { status: 'proposed' })).map((a) => a.student_id)).toEqual(['stu-2', 'stu-3']);
+    await expect(confirmAward(db, 'school-1', proposed[0].id, {}, 'admin-1')).rejects.toThrow('proposed');
+  });
+
+  it('confirm-none leaves zero active awards and zero fee changes', async () => {
+    const { db, fake } = await proposeThree();
+    expect(await listAwards(db, 'school-1', { status: 'active' })).toHaveLength(0);
+    expect((await listAwards(db, 'school-1', { status: 'proposed' }))).toHaveLength(3);
+    const fr1 = fake.feeRecord.rows.find((r) => r.id === 'fr-1')!;
+    expect(fr1.scholarshipDiscount).toBe(0);
+    expect(fr1.amountDue).toBe(2500);
+  });
+
+  it('confirm without an override uses the proposal percent; per-student override works', async () => {
+    const { db } = await proposeThree({ scholarship_pct_1: 80, scholarship_pct_2: 60, scholarship_pct_3: 40 });
+    const proposed = await listAwards(db, 'school-1', { status: 'proposed' });
+    const second = await confirmAward(db, 'school-1', proposed[1].id, { percent: 30 }, 'admin-1', { now: NOW });
+    expect(second.percent).toBe(30);
+    expect(second.amount_pkr).toBe(750);
+    const first = await confirmAward(db, 'school-1', proposed[0].id, {}, 'admin-1', { now: NOW });
+    expect(first.percent).toBe(80);
+    expect(first.amount_pkr).toBe(2000);
+    await expect(confirmAward(db, 'school-1', proposed[2].id, { percent: 101 }, 'admin-1')).rejects.toThrow('0 to 100');
+  });
+
+  it('discarding a proposal deletes the draft; discarding an active award revokes it', async () => {
+    const { db } = await proposeThree();
+    const proposed = await listAwards(db, 'school-1', { status: 'proposed' });
+    const discarded = await removeAward(db, 'school-1', proposed[2].id, 'admin-1');
+    expect((discarded as { deleted?: boolean }).deleted).toBe(true);
+    expect((await listAwards(db, 'school-1', { status: 'proposed' }))).toHaveLength(2);
+    // Confirm then discard: revokes, keeps the row for history.
+    const confirmed = await confirmAward(db, 'school-1', proposed[0].id, {}, 'admin-1', { now: NOW });
+    const revoked = await removeAward(db, 'school-1', confirmed.id, 'admin-1', { now: NOW });
+    expect((revoked as { status?: string }).status).toBe('revoked');
+    await expect(removeAward(db, 'school-1', confirmed.id, 'admin-1')).rejects.toThrow('active');
+  });
+
+  it('editing a proposal percent changes no fee record; editing a superseded/revoked award is rejected', async () => {
+    const { db, fake } = await proposeThree();
+    const proposed = await listAwards(db, 'school-1', { status: 'proposed' });
+    const edited = await updateAward(db, 'school-1', proposed[0].id, { percent: 70 }, 'admin-1');
+    expect(edited.percent).toBe(70);
+    expect(edited.amount_pkr).toBe(1750);
+    const fr1 = fake.feeRecord.rows.find((r) => r.id === 'fr-1')!;
+    expect(fr1.scholarshipDiscount).toBe(0);
+    await expect(updateAward(db, 'school-1', proposed[0].id, { valid_until_month: '2026-12' }, 'admin-1')).rejects.toThrow('valid_until_month');
+    const confirmed = await confirmAward(db, 'school-1', proposed[0].id, {}, 'admin-1', { now: NOW });
+    const revoked = await revokeAward(db, 'school-1', confirmed.id, 'admin-1', { now: NOW });
+    expect(revoked.status).toBe('revoked');
+    await expect(updateAward(db, 'school-1', confirmed.id, { percent: 10 }, 'admin-1')).rejects.toThrow('revoked');
+  });
+
+  it('confirming supersedes the previous active award and restates from the new percent', async () => {
+    const { db, fake } = await proposeThree();
+    const manual = await createAward(db, 'school-1', { student_id: 'stu-1', percent: 25 }, 'admin-1', { now: NOW });
+    expect(manual.status).toBe('active');
+    const proposed = await listAwards(db, 'school-1', { status: 'proposed' });
+    const confirmed = await confirmAward(db, 'school-1', proposed[0].id, {}, 'admin-1', { now: NOW });
+    expect(confirmed.percent).toBe(50); // proposal default
+    const old = fake.scholarshipAward.rows.find((r) => r.id === manual.id)!;
+    expect(old.status).toBe('superseded');
+    expect(old.supersededById).toBe(confirmed.id);
+    const fr1 = fake.feeRecord.rows.find((r) => r.id === 'fr-1')!;
+    expect(fr1.scholarshipDiscount).toBe(1250);
+    expect(fr1.amountDue).toBe(1250);
+  });
+
+  it('per-position policy defaults are read from settings, falling back to the single default', async () => {
+    const { db } = fakeDb({ scholarship_default_pct: 30, scholarship_pct_2: 70 });
+    const policy = await getScholarshipPolicy(db, 'school-1');
+    expect(policy.defaultPct).toBe(30);
+    expect(policy.pct1).toBe(30);
+    expect(policy.pct2).toBe(70);
+    expect(policy.pct3).toBe(30);
   });
 });
 

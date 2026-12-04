@@ -10,6 +10,8 @@ import type { StaffItem } from '../lib/types';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Modal, Pager, Spinner, inputCls, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Tooltip from '../components/Tooltip';
+import StaffAvatar, { invalidateStaffPhoto } from '../components/StaffAvatar';
+import StudentPhotoInput from '../components/StudentPhotoInput';
 
 function errText(e: unknown): string {
   return e instanceof ApiClientError ? e.message : "Couldn’t load teachers.";
@@ -272,7 +274,12 @@ export default function Teachers() {
             <tbody className="divide-y divide-slate-100">
               {items.map((t) => (
                 <tr key={t.id} className="hover:bg-slate-50">
-                  <td className="px-4 py-2.5 font-medium">{t.name}</td>
+                  <td className="px-4 py-2.5 font-medium">
+                    <span className="flex items-center gap-2.5">
+                      <StaffAvatar staffId={t.id} name={t.name} />
+                      {t.name}
+                    </span>
+                  </td>
                   <td className="px-4 py-2.5 font-mono text-xs">{t.phone ?? t.phone_masked ?? '—'}</td>
                   <td className="px-4 py-2.5 font-mono text-xs">{t.cnic ?? t.cnic_masked ?? '—'}</td>
                   <td className="px-4 py-2.5">
@@ -354,6 +361,27 @@ function TeacherForm({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  // Teacher photo (2026-12-04 follow-up, item 4): same tri-state as
+  // the student photo — undefined = unchanged, string = new
+  // compressed photo, null = remove. The list shape carries only
+  // has_photo; fetch the single-staff shape once so the form can show
+  // the stored photo while editing.
+  const [photo, setPhoto] = useState<string | null | undefined>(undefined);
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  useEffect(() => {
+    if (!initial?.has_photo) return;
+    let cancelled = false;
+    api<StaffItem>(`/staff/${initial.id}`)
+      .then((s) => {
+        if (!cancelled) setPhotoPreview(s.photo_url ?? null);
+      })
+      .catch(() => {
+        /* preview stays empty — the photo itself is unaffected */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initial?.id, initial?.has_photo]);
   const { push } = useToast();
 
   const isMasked = (v: string) => v.includes('X');
@@ -366,7 +394,7 @@ function TeacherForm({
     }
     setBusy(true);
     try {
-      const body = {
+      const body: Record<string, unknown> = {
         name: name.trim(),
         role: 'teacher' as const,
         phone: phone.trim() && !isMasked(phone.trim()) ? phone.trim() : undefined,
@@ -376,9 +404,11 @@ function TeacherForm({
         joining_date: joiningDate.trim() || undefined,
         salary_monthly: salary.trim() ? Number(salary.trim()) : null,
       };
+      if (photo !== undefined) body.photo_url = photo ?? '';
       let res: unknown;
       if (initial) res = await api(`/staff/${initial.id}`, { method: 'PATCH', body });
       else res = await api('/staff', { method: 'POST', body });
+      if (photo !== undefined && initial) invalidateStaffPhoto(initial.id);
       // Clerks: the save is queued for admin approval (202) — say so
       // instead of claiming the teacher was added/updated (Staff.tsx
       // already toasts this way; Teachers.tsx did not).
@@ -408,6 +438,7 @@ function TeacherForm({
           <label className="mb-1 block text-sm font-medium text-slate-700">Name</label>
           <input className={inputCls} required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Ahmed Raza" autoComplete="off" />
         </div>
+        <StudentPhotoInput value={photo} previewSrc={photoPreview ?? undefined} onChange={setPhoto} label="Photo (optional)" alt="Teacher photo" />
         <div>
           <label className="mb-1 block text-sm font-medium text-slate-700">Number (optional)</label>
           <input className={inputCls} type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="03XX XXXXXXX" autoComplete="off" />

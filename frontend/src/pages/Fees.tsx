@@ -764,9 +764,10 @@ function PayModal({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  // Advance payment (2026-12-04): "Pay for N months" — N months from the
-  // viewed month. The amount stays freely editable; picking N only
-  // suggests the total (remaining + (N−1) × this month's fee).
+  // Advance payment (2026-12-04): "Pay for" dropdown, 1–12 months —
+  // parents pay irregular month counts (4, 5, …), not just the old chip
+  // set. Picking N only suggests the total (remaining + (N−1) × this
+  // month's fee); the amount stays freely editable.
   const monthlyApprox = Math.max(0, fee.amount_due - (fee.arrears ?? 0));
   const [monthsCount, setMonthsCount] = useState(1);
   const pickMonths = (n: number) => {
@@ -815,25 +816,29 @@ function PayModal({
   return (
     <Modal title={`Mark fee paid — ${fee.student_name}`} onClose={onClose}>
       {error && <ErrorBanner message={error} />}
+      {error && monthsCount === 1 && (Number(amount) || 0) + (Number(discount) || 0) > Math.max(0, remaining) && (
+        <p className="mt-2 text-sm text-slate-600">Paying for several months? Set “Pay for” to more months.</p>
+      )}
       <p className="mb-4 text-sm text-slate-600">
         Class {fee.class_name} · {monthName(month)} · Due {fmtPKR(fee.amount_due)} · Already paid {fmtPKR(fee.amount_paid)} ·{' '}
         <strong>Remaining {fmtPKR(Math.max(0, remaining))}</strong>
       </p>
       <form onSubmit={submit} className="space-y-4" autoComplete="off">
         <div>
-          <span className="mb-1 block text-sm font-medium text-slate-700">Pay for</span>
-          <div className="flex flex-wrap gap-1.5">
-            {[1, 2, 3, 6, 12].map((n) => (
-              <button
-                key={n}
-                type="button"
-                onClick={() => pickMonths(n)}
-                className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${monthsCount === n ? 'border-brand-700 bg-brand-700 text-white' : 'border-slate-300 bg-white text-slate-600'}`}
-              >
+          <label className="mb-1 block text-sm font-medium text-slate-700" htmlFor="pay-for-months">Pay for</label>
+          <select
+            id="pay-for-months"
+            aria-label="Pay for"
+            className={inputCls}
+            value={monthsCount}
+            onChange={(e) => pickMonths(Number(e.target.value))}
+          >
+            {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => (
+              <option key={n} value={n}>
                 {n === 1 ? 'This month' : `${n} months`}
-              </button>
+              </option>
             ))}
-          </div>
+          </select>
           {monthsCount > 1 && (
             <p className="mt-1 text-xs text-slate-500">
               Covers {monthsCount} months from {monthName(month)} — oldest dues first, then future months.
@@ -912,6 +917,9 @@ interface ScholarshipPolicyView {
   top_n_3_5: number;
   top_n_6_10: number;
   default_pct: number;
+  pct_1: number;
+  pct_2: number;
+  pct_3: number;
 }
 
 /** Fees > Scholarships (2026-12-04): the auto-listed toppers of classes
@@ -928,7 +936,9 @@ function ScholarshipsTab({ classes }: { classes: ClassItem[] }) {
   const [error, setError] = useState('');
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<ScholarshipAwardRow | null>(null);
+  const [discarding, setDiscarding] = useState<ScholarshipAwardRow | null>(null);
   const [adding, setAdding] = useState(false);
   const [addClassId, setAddClassId] = useState('');
   const [addStudents, setAddStudents] = useState<{ id: string; name: string }[]>([]);
@@ -1006,6 +1016,45 @@ function ScholarshipsTab({ classes }: { classes: ClassItem[] }) {
     }
   };
 
+  // Proposed candidates (2026-12-04 follow-up): confirming is the
+  // only step that makes a scholarship real — until then no fee
+  // record changes. Discarding deletes the draft outright.
+  const confirmAward = async (award: ScholarshipAwardRow) => {
+    const raw = edits[award.id];
+    const pct = raw === undefined || raw === '' ? award.percent : Number(raw);
+    if (!Number.isInteger(pct) || pct < 0 || pct > 100) {
+      push('error', 'Enter a whole percent from 0 to 100.');
+      return;
+    }
+    setConfirmingId(award.id);
+    try {
+      await api(`/scholarships/${award.id}/confirm`, { method: 'POST', body: { percent: pct } });
+      push('success', `Scholarship confirmed for ${award.student_name}.`);
+      setEdits((m) => {
+        const next = { ...m };
+        delete next[award.id];
+        return next;
+      });
+      await load();
+    } catch (e) {
+      push('error', errText(e));
+    } finally {
+      setConfirmingId(null);
+    }
+  };
+
+  const doDiscard = async () => {
+    if (!discarding) return;
+    try {
+      await api(`/scholarships/${discarding.id}`, { method: 'DELETE' });
+      push('success', 'Proposal discarded. No fee record was changed.');
+      setDiscarding(null);
+      await load();
+    } catch (e) {
+      push('error', errText(e));
+    }
+  };
+
   const doAdd = async () => {
     if (!addStudentId) {
       push('error', 'Pick a student first.');
@@ -1032,7 +1081,10 @@ function ScholarshipsTab({ classes }: { classes: ClassItem[] }) {
   };
 
   const visible = awards.filter(
-    (a) => (groupFilter === 'all' || a.group === groupFilter) && (showPast || a.status === 'active'),
+    (a) => a.status !== 'proposed' && (groupFilter === 'all' || a.group === groupFilter) && (showPast || a.status === 'active'),
+  );
+  const proposed = awards.filter(
+    (a) => a.status === 'proposed' && (groupFilter === 'all' || a.group === groupFilter),
   );
 
   if (loading && awards.length === 0) return <Spinner label="Loading scholarships…" />;
@@ -1047,7 +1099,7 @@ function ScholarshipsTab({ classes }: { classes: ClassItem[] }) {
           </p>
           {policy && (
             <p className="mt-1 text-sm text-slate-500">
-              Top {policy.top_n_3_5} per section (classes 3–5) · top {policy.top_n_6_10} per section (classes 6–10) · default {policy.default_pct}%{policy.enabled ? '' : ' · currently off'} ·{' '}
+              Top {policy.top_n_3_5} per section (classes 3–5) · top {policy.top_n_6_10} per section (classes 6–10) · 1st {policy.pct_1}% · 2nd {policy.pct_2}% · 3rd {policy.pct_3}%{policy.enabled ? '' : ' · currently off'} ·{' '}
               <a className="font-medium text-brand-700 hover:underline" href="/settings">Change in Settings</a>
             </p>
           )}
@@ -1066,6 +1118,63 @@ function ScholarshipsTab({ classes }: { classes: ClassItem[] }) {
           Show past scholarships
         </label>
       </div>
+
+      {proposed.length > 0 && (
+        <div className="mt-4">
+          <h3 className="text-sm font-semibold">Proposed scholarships</h3>
+          <p className="mt-1 text-sm text-slate-500">
+            Candidates from mid-term and annual results. Confirm each one you want to award — nothing here affects fees until you confirm. You can confirm only the topper, or none at all.
+          </p>
+          <div className="mt-3 overflow-x-auto rounded-xl border border-amber-200 bg-white">
+            <table className="w-full min-w-[720px] text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-amber-50 text-left text-xs uppercase tracking-wide text-slate-500">
+                  <th className="px-4 py-3">Student</th>
+                  <th className="px-4 py-3">Class</th>
+                  <th className="px-4 py-3">Exam</th>
+                  <th className="px-4 py-3">Position</th>
+                  <th className="px-4 py-3">Discount</th>
+                  <th className="px-4 py-3">Percent</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {proposed.map((a) => (
+                  <tr key={a.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-2.5 font-medium">{a.student_name}{a.roll_no !== null ? ` (Roll ${a.roll_no})` : ''}</td>
+                    <td className="px-4 py-2.5">{a.class_name}</td>
+                    <td className="px-4 py-2.5">{a.exam_name ?? a.exam_type}</td>
+                    <td className="px-4 py-2.5">{a.position > 0 ? `#${a.position}` : '—'}{a.percentage !== null ? ` · ${Math.round(a.percentage)}%` : ''}</td>
+                    <td className="px-4 py-2.5">{fmtPKR(a.amount_pkr)} / month</td>
+                    <td className="px-4 py-2.5">
+                      <span className="flex items-center gap-1.5">
+                        <input
+                          className={inputCls + ' w-16 px-2 py-1 text-center'}
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={edits[a.id] ?? String(a.percent)}
+                          onChange={(e) => setEdits((m) => ({ ...m, [a.id]: e.target.value }))}
+                          aria-label={`Percent for ${a.student_name}`}
+                        />
+                        <span>%</span>
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      <span className="flex items-center justify-end gap-3">
+                        <button className="font-medium text-brand-700 hover:underline" disabled={confirmingId === a.id} onClick={() => void confirmAward(a)}>
+                          {confirmingId === a.id ? 'Confirming…' : 'Confirm'}
+                        </button>
+                        <button className="font-medium text-red-600 hover:underline" onClick={() => setDiscarding(a)}>Discard</button>
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {visible.length === 0 ? (
         <div className="mt-4">
@@ -1177,6 +1286,16 @@ function ScholarshipsTab({ classes }: { classes: ClassItem[] }) {
         tone="danger"
         onConfirm={() => void doRevoke()}
         onCancel={() => setRevoking(null)}
+      />
+
+      <ConfirmDialog
+        open={discarding !== null}
+        title="Discard this proposal?"
+        message={discarding ? `${discarding.student_name} will not get a scholarship from this proposal. No fee record has been changed.` : ''}
+        confirmLabel="Discard proposal"
+        tone="danger"
+        onConfirm={() => void doDiscard()}
+        onCancel={() => setDiscarding(null)}
       />
     </div>
   );

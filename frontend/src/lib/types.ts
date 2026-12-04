@@ -14,6 +14,9 @@ export interface User {
   role: Role;
   school_id: string;
   school_name?: string;
+  /** The user's own name (2026-12-04 follow-up, Admin profile page).
+   * From GET /auth/me; null when never recorded. */
+  name?: string | null;
   /** R2-C: whether the admin's email is verified (from GET /auth/me and
    * the signup/login responses). Undefined for older/mock payloads that
    * do not carry it — treated as "unknown", never as unverified. */
@@ -52,15 +55,23 @@ export interface SchoolSettings {
   org_type?: string;
   admin_name?: string;
   admin_phone_masked?: string;
-  /** AI/Poster (2026-12-04): derived status only — the key itself is
-   * never stored or returned. Present only when the backend includes it. */
+  /** AI/Poster (2026-12-04): derived status only — computed at read
+   * time from the server env var, never stored. Present in the GET
+   * response; never sent back as an edit. */
   gemini_configured?: boolean;
+  /** Archived session ids, surfaced read-only by GET /settings when any
+   * exist (written directly by the sessions module). Never an edit. */
+  archived_session_ids?: string[];
   /** Scholarship policy (2026-12-04): settings keys for the Fees >
    * Scholarships auto-list. Present when set; defaults apply otherwise. */
   scholarship_enabled?: boolean;
   scholarship_top_n_3_5?: number;
   scholarship_top_n_6_10?: number;
   scholarship_default_pct?: number;
+  // Per-position defaults (2026-12-04 follow-up): 1st/2nd/3rd place %.
+  scholarship_pct_1?: number;
+  scholarship_pct_2?: number;
+  scholarship_pct_3?: number;
 }
 
 export interface DashboardData {
@@ -808,6 +819,10 @@ export interface StaffItem {
   joining_date: string | null;
   subjects: string[];
   salary_monthly: number | null;
+  /** Staff photo (2026-12-04 follow-up, item 4): the list shape carries
+   * only has_photo; the single-staff GET includes photo_url. */
+  has_photo?: boolean;
+  photo_url?: string | null;
 }
 
 export interface StaffAssignmentItem {

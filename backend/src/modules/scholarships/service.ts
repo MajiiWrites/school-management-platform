@@ -1,12 +1,15 @@
 // Scholarships (2026-12-04) — Fees > Scholarships.
 //
 // After a mid-term or annual exam's results are saved, the top students
-// of every section of classes 3–5 and 6–10 are auto-listed here; the
-// admin reviews the list and sets a percentage per student. The
-// percentage always applies to the ORIGINAL monthly fee (frozen at
-// award time), including advance months, and the award stays valid
-// until the next qualifying result cycle for that class (or until the
-// admin edits/revokes it).
+// of every section of classes 3–5 and 6–10 are auto-listed here as
+// PROPOSED candidates — never as active awards. Nothing is required at
+// results-submit time: the admin confirms each candidate individually
+// (with a per-position default % that stays editable per student), may
+// award only the topper, or none at all. Only a CONFIRMED award affects
+// fees. The percentage always applies to the ORIGINAL monthly fee
+// (frozen at confirm time), including advance months, and the award
+// stays valid until the next qualifying result cycle for that class (or
+// until the admin edits/revokes it).
 //
 // Group mapping (FLAGGED decision, R1): the class NAME must be bare
 // digits — "3".."5" → group 3–5, "6".."10" → group 6–10. Anything else
@@ -39,6 +42,13 @@ export interface ScholarshipPolicy {
   topN35: number;
   topN610: number;
   defaultPct: number;
+  /** Per-position defaults (2026-12-04 follow-up): the % a 1st/2nd/3rd
+   * place candidate is proposed at. Same across both groups. Each falls
+   * back to defaultPct when its own key is unset, so schools that only
+   * ever set the single default keep exactly the old behaviour. */
+  pct1: number;
+  pct2: number;
+  pct3: number;
 }
 
 export const DEFAULT_SCHOLARSHIP_POLICY: ScholarshipPolicy = {
@@ -46,6 +56,9 @@ export const DEFAULT_SCHOLARSHIP_POLICY: ScholarshipPolicy = {
   topN35: 3,
   topN610: 3,
   defaultPct: 50,
+  pct1: 50,
+  pct2: 50,
+  pct3: 50,
 };
 
 export async function getScholarshipPolicy(db: Db, schoolId: string): Promise<ScholarshipPolicy> {
@@ -54,12 +67,25 @@ export async function getScholarshipPolicy(db: Db, schoolId: string): Promise<Sc
   const s = (school.settings ?? {}) as Record<string, unknown>;
   const intIn = (v: unknown, def: number, min: number, max: number): number =>
     typeof v === 'number' && Number.isInteger(v) ? Math.min(max, Math.max(min, v)) : def;
+  const defaultPct = intIn(s.scholarship_default_pct, DEFAULT_SCHOLARSHIP_POLICY.defaultPct, 0, 100);
   return {
     enabled: s.scholarship_enabled !== false,
     topN35: intIn(s.scholarship_top_n_3_5, DEFAULT_SCHOLARSHIP_POLICY.topN35, 1, 10),
     topN610: intIn(s.scholarship_top_n_6_10, DEFAULT_SCHOLARSHIP_POLICY.topN610, 1, 10),
-    defaultPct: intIn(s.scholarship_default_pct, DEFAULT_SCHOLARSHIP_POLICY.defaultPct, 0, 100),
+    defaultPct,
+    pct1: intIn(s.scholarship_pct_1, defaultPct, 0, 100),
+    pct2: intIn(s.scholarship_pct_2, defaultPct, 0, 100),
+    pct3: intIn(s.scholarship_pct_3, defaultPct, 0, 100),
   };
+}
+
+/** The % a candidate at `position` is proposed at: per-position default,
+ * falling back to the single default for positions beyond 3rd. */
+export function positionDefaultPct(policy: ScholarshipPolicy, position: number): number {
+  if (position === 1) return policy.pct1;
+  if (position === 2) return policy.pct2;
+  if (position === 3) return policy.pct3;
+  return policy.defaultPct;
 }
 
 function scholarshipAmount(monthlyAmount: number, percent: number): number {
@@ -265,7 +291,12 @@ export async function createAward(
   return toAwardView(db, schoolId, created);
 }
 
-/** Admin: change the percentage (and/or validity end) of an award. */
+/** Admin: change the percentage (and/or validity end) of an award.
+ * Status guards (2026-12-04 follow-up): a PROPOSED candidate's percent
+ * may be edited freely (no fee effect yet, so no restatement, and no
+ * validity end — it has none until confirmed). An ACTIVE award edits as
+ * before. A superseded/revoked row is history and can no longer be
+ * edited. */
 export async function updateAward(
   db: Db,
   schoolId: string,
@@ -275,6 +306,12 @@ export async function updateAward(
 ): Promise<ScholarshipAwardView> {
   const award: any = await db.scholarshipAward.findFirst({ where: { id: awardId, schoolId } });
   if (!award) throw ApiError.notFound('Scholarship not found');
+  if (award.status !== 'active' && award.status !== 'proposed') {
+    throw ApiError.conflict(`Only an active or proposed scholarship can be edited (current status: ${award.status})`);
+  }
+  if (award.status === 'proposed' && patch.valid_until_month !== undefined) {
+    throw ApiError.validation('valid_until_month cannot be set on a proposed scholarship — confirm it first');
+  }
   const data: Record<string, unknown> = {};
   if (patch.percent !== undefined) {
     const percent = await assertPercent(patch.percent);
@@ -300,10 +337,92 @@ export async function updateAward(
     before,
     after: { percent: updated.percent, amount_pkr: updated.amountPkr, valid_until_month: updated.validUntilMonth ?? null },
   });
-  if (patch.percent !== undefined) {
+  // A proposed candidate has no fee effect yet — never restate for it.
+  if (patch.percent !== undefined && award.status === 'active') {
     await restateScholarshipForStudent(db, schoolId, award.studentId, award.validFromMonth, updated.amountPkr, actorId);
   }
   return toAwardView(db, schoolId, updated);
+}
+
+/**
+ * Admin: confirm a PROPOSED candidate, turning it into the student's
+ * active award. The monthly amount is (re)frozen from the fee structure
+ * current at confirm time — a proposal's frozen amount goes stale, so
+ * confirm re-reads it. Any prior active award for the student is
+ * superseded (same as a manual award) and untouched fee records are
+ * restated. Only proposed rows can be confirmed.
+ */
+export async function confirmAward(
+  db: Db,
+  schoolId: string,
+  awardId: string,
+  patch: { percent?: number },
+  actorId: string,
+  opts?: { now?: Date },
+): Promise<ScholarshipAwardView> {
+  const award: any = await db.scholarshipAward.findFirst({ where: { id: awardId, schoolId } });
+  if (!award) throw ApiError.notFound('Scholarship not found');
+  if (award.status !== 'proposed') throw ApiError.conflict('Only a proposed scholarship can be confirmed');
+  const percent = patch.percent !== undefined ? await assertPercent(patch.percent) : award.percent;
+  const monthlyAmount = await monthlyAmountForClass(db, schoolId, award.classId, award.validFromMonth);
+  if (monthlyAmount === null) {
+    throw ApiError.conflict('No fee structure exists for this class/month yet — set one first');
+  }
+  const amountPkr = scholarshipAmount(monthlyAmount, percent);
+  const existing: any[] = await db.scholarshipAward.findMany({ where: { schoolId, studentId: award.studentId, status: 'active' } });
+  for (const old of existing) {
+    await db.scholarshipAward.update({
+      where: { id: old.id },
+      data: { status: 'superseded', validUntilMonth: award.validFromMonth },
+    });
+  }
+  const updated: any = await db.scholarshipAward.update({
+    where: { id: award.id },
+    data: { status: 'active', percent, monthlyAmountAtAward: monthlyAmount, amountPkr },
+  });
+  for (const old of existing) {
+    await db.scholarshipAward.update({ where: { id: old.id }, data: { supersededById: award.id } });
+  }
+  await writeChangeLogs(db, {
+    schoolId,
+    actorId,
+    entity: 'scholarship_award',
+    entityId: award.id,
+    before: { status: 'proposed', percent: award.percent, amount_pkr: award.amountPkr },
+    after: { status: 'active', percent: updated.percent, amount_pkr: updated.amountPkr },
+  });
+  await restateScholarshipForStudent(db, schoolId, award.studentId, award.validFromMonth, amountPkr, actorId);
+  return toAwardView(db, schoolId, updated);
+}
+
+/**
+ * Admin: remove an award. An ACTIVE award is revoked (history kept,
+ * untouched records lose the discount). A PROPOSED candidate is a
+ * draft with no fee effect — discarding deletes the row outright.
+ * Superseded/revoked rows are history and cannot be removed again.
+ */
+export async function removeAward(
+  db: Db,
+  schoolId: string,
+  awardId: string,
+  actorId: string,
+  opts?: { now?: Date },
+): Promise<ScholarshipAwardView | { deleted: true }> {
+  const award: any = await db.scholarshipAward.findFirst({ where: { id: awardId, schoolId } });
+  if (!award) throw ApiError.notFound('Scholarship not found');
+  if (award.status === 'proposed') {
+    await db.scholarshipAward.delete({ where: { id: award.id } });
+    await writeChangeLogs(db, {
+      schoolId,
+      actorId,
+      entity: 'scholarship_award',
+      entityId: award.id,
+      before: { status: 'proposed', percent: award.percent },
+      after: { deleted: true },
+    });
+    return { deleted: true as const };
+  }
+  return revokeAward(db, schoolId, awardId, actorId, opts);
 }
 
 /** Admin: revoke an award — untouched records lose the discount. */
@@ -349,11 +468,16 @@ export interface RefreshResult {
 }
 
 /**
- * Auto-list toppers after a qualifying results save (mid-term/annual).
- * Scoped to ONE class: only that class's awards are refreshed or
- * superseded. Ties at the cutoff position are all included (dense-rank
- * positions). Called best-effort from the results save — it must never
- * break saving results (see the hook in results/service.ts).
+ * Propose toppers after a qualifying results save (mid-term/annual).
+ * Scoped to ONE class. Creates PROPOSED candidates only — never active
+ * awards, never fee changes, and never touches existing active awards:
+ * a results save alone must not end the previous cycle or force any
+ * award. The admin confirms candidates individually (confirmAward),
+ * which is when supersede + restatement happen. A re-save of the same
+ * exam replaces that exam's stale proposals for the class. Ties at the
+ * cutoff position are all included (dense-rank positions). Called
+ * best-effort from the results save — it must never break saving
+ * results (see the hook in results/service.ts).
  */
 export async function refreshAwardsForExam(
   db: Db,
@@ -387,7 +511,6 @@ export async function refreshAwardsForExam(
     .filter((r) => r.studentId && r.percentage !== null && r.percentage !== undefined)
     .sort((a, b) => (a.position ?? 999) - (b.position ?? 999) || (b.percentage ?? -1) - (a.percentage ?? -1));
   const toppers = ranked.filter((r) => (r.position ?? 999) <= topN);
-  const topperIds = new Set(toppers.map((r) => r.studentId));
 
   const result: RefreshResult = {
     skipped: false,
@@ -400,33 +523,20 @@ export async function refreshAwardsForExam(
     skipped_students: [],
   };
 
-  // Cycle boundary (2026-12-04): a qualifying save ENDS the previous
-  // cycle for this class. Every active award snapshotted to this class
-  // is superseded — except a same-exam award of a student who still
-  // tops (refreshed in place below). Awards of students who have since
-  // moved to another class are left alone: their new class's cycle
-  // decides their scholarship. A topper's replacement award restates
-  // their records; a non-topper's records are restated to 0 here.
-  // The previous percent per student is captured FIRST so a new award
-  // keeps the admin's choice.
-  const classAwards: any[] = await db.scholarshipAward.findMany({
-    where: { schoolId, classId, status: 'active' },
+  // Re-save of the same exam: refresh this exam's proposals for the
+  // class in place. A surviving proposal keeps the percent the admin
+  // set on it (an edit is not silently discarded by a re-save);
+  // dropouts' proposals are removed; new entrants are proposed at the
+  // per-position default. Active awards are deliberately untouched —
+  // only a confirm ends them.
+  const stale: any[] = await db.scholarshipAward.findMany({
+    where: { schoolId, examId, classId, status: 'proposed' },
   });
-  const prevPercentByStudent = new Map<string, number>();
-  for (const a of classAwards) {
-    if (!prevPercentByStudent.has(a.studentId)) prevPercentByStudent.set(a.studentId, a.percent);
-  }
-  for (const old of classAwards) {
-    if (old.examId === examId && topperIds.has(old.studentId)) continue; // refreshed in place below
-    const owner: any = await db.student.findUnique({ where: { id: old.studentId } });
-    if (!owner || owner.classId !== classId) continue; // moved away — another class's cycle owns it
-    await db.scholarshipAward.update({
-      where: { id: old.id },
-      data: { status: 'superseded', validUntilMonth: saveMonth },
-    });
-    result.superseded += 1;
-    if (!topperIds.has(old.studentId)) {
-      await restateScholarshipForStudent(db, schoolId, old.studentId, old.validFromMonth, 0, actorId);
+  const staleByStudent = new Map<string, any>(stale.map((s) => [s.studentId, s]));
+  const topperIds = new Set(toppers.map((r) => r.studentId));
+  for (const s of stale) {
+    if (!topperIds.has(s.studentId)) {
+      await db.scholarshipAward.delete({ where: { id: s.id } });
     }
   }
 
@@ -440,26 +550,21 @@ export async function refreshAwardsForExam(
       result.skipped_students.push({ student_id: row.studentId, reason: 'no fee structure for this class/month' });
       continue;
     }
-    // The boundary pass above already superseded older awards. A
-    // same-exam award that survived it is this exam's own listing:
-    // refresh it in place. Otherwise create the new cycle's award,
-    // keeping the percent the admin set on the previous cycle.
-    const active: any[] = await db.scholarshipAward.findMany({
-      where: { schoolId, studentId: student.id, status: 'active' },
-    });
-    const sameExam = active.find((a) => a.examId === examId);
-    if (sameExam) {
-      // Re-save of the same exam: refresh position/percentage, keep the
-      // frozen monthly amount and the admin's percent.
-      const updated: any = await db.scholarshipAward.update({
-        where: { id: sameExam.id },
-        data: { position: row.position ?? 0, percentage: row.percentage ?? null, amountPkr: scholarshipAmount(sameExam.monthlyAmountAtAward, sameExam.percent) },
+    const existing = staleByStudent.get(student.id);
+    if (existing) {
+      // Refresh position/percentage, keep the admin's percent and the
+      // frozen monthly amount; the amount follows the kept percent.
+      const amountPkr = scholarshipAmount(existing.monthlyAmountAtAward, existing.percent);
+      await db.scholarshipAward.update({
+        where: { id: existing.id },
+        data: { position: row.position ?? 0, percentage: row.percentage ?? null, amountPkr },
       });
-      await restateScholarshipForStudent(db, schoolId, student.id, sameExam.validFromMonth, updated.amountPkr, actorId);
       result.updated += 1;
       continue;
     }
-    const percent = prevPercentByStudent.get(student.id) ?? policy.defaultPct;
+    // Proposed at the per-position default % — still editable per
+    // student before confirm, and with no fee effect until confirm.
+    const percent = positionDefaultPct(policy, row.position ?? 0);
     const amountPkr = scholarshipAmount(monthlyAmount, percent);
     const created: any = await db.scholarshipAward.create({
       data: {
@@ -474,7 +579,7 @@ export async function refreshAwardsForExam(
         percent,
         monthlyAmountAtAward: monthlyAmount,
         amountPkr,
-        status: 'active',
+        status: 'proposed',
         validFromMonth: saveMonth,
         validUntilMonth: null,
         createdBy: actorId ?? null,
@@ -485,9 +590,8 @@ export async function refreshAwardsForExam(
       actorId: actorId ?? null,
       entity: 'scholarship_award',
       entityId: created.id,
-      after: { student_id: student.id, exam_id: examId, position: row.position, percent, amount_pkr: amountPkr },
+      after: { student_id: student.id, exam_id: examId, position: row.position, percent, amount_pkr: amountPkr, status: 'proposed' },
     });
-    await restateScholarshipForStudent(db, schoolId, student.id, saveMonth, amountPkr, actorId);
     result.created += 1;
   }
 

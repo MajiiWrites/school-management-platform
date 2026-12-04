@@ -20,14 +20,34 @@ import {
   VISION_MODEL_ENV,
 } from '../ocr/vision.js';
 
-export const POSTER_TEMPLATES = ['announcement', 'admission', 'event'] as const;
+export const POSTER_TEMPLATES = ['announcement', 'admission', 'event', 'result'] as const;
 export type PosterTemplate = (typeof POSTER_TEMPLATES)[number];
 export const POSTER_SIZES = ['4:5', '1:1'] as const;
 export type PosterSize = (typeof POSTER_SIZES)[number];
 
+// Custom-design image (2026-12-04 follow-up): mirrors the student-photo
+// precedent exactly — client-compressed JPEG/PNG/WebP data URL, <=200KB
+// binary (~280K chars). Kept as a local copy, not an import: the
+// validator lives in the students module, and the poster module must
+// not depend on it. Keep the two in sync.
+export const POSTER_IMAGE_MAX_CHARS = 280_000;
+const POSTER_IMAGE_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+export function isValidPosterImage(value: string): boolean {
+  return value.length <= POSTER_IMAGE_MAX_CHARS && POSTER_IMAGE_RE.test(value);
+}
+
+const ACCENT_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
 export interface PosterDesign {
   template: PosterTemplate;
   size: PosterSize;
+  /** Custom accent colour (2026-12-04 follow-up): a #RRGGBB override
+   * for the template palette. Absent = template colours. */
+  accentColor?: string;
+  /** Custom-design image (2026-12-04 follow-up): a compressed data
+   * URL rendered as a photo zone below the band. Absent = no image. */
+  imageUrl?: string;
   /** The admin's original text before the first AI polish (if any). */
   original?: { title: string; body: string };
   /** Previous versions, newest last, capped at 5 (regenerate history). */
@@ -65,7 +85,11 @@ const UpdatePosterSchema = z.object({
 /** Coerce an arbitrary stored/supplied design value to a valid design:
  * unknown templates/sizes fall back to the defaults, unknown keys are
  * stripped. Design is presentational only, so coercion (not rejection)
- * keeps old rows rendering after a template is renamed. */
+ * keeps old rows rendering after a template is renamed. New optional
+ * fields (accentColor, imageUrl) are preserved only when valid —
+ * anything else is dropped, so old rows and hand-written designs keep
+ * working. An invalid imageUrl is REJECTED upstream (assertPosterImage)
+ * rather than silently dropped, so the admin is told. */
 export function normalizeDesign(raw: unknown): PosterDesign {
   const d = (raw ?? {}) as Record<string, unknown>;
   const template = POSTER_TEMPLATES.includes(d.template as PosterTemplate)
@@ -73,6 +97,12 @@ export function normalizeDesign(raw: unknown): PosterDesign {
     : 'announcement';
   const size = POSTER_SIZES.includes(d.size as PosterSize) ? (d.size as PosterSize) : '4:5';
   const out: PosterDesign = { template, size };
+  if (typeof d.accentColor === 'string' && ACCENT_COLOR_RE.test(d.accentColor)) {
+    out.accentColor = d.accentColor.toLowerCase();
+  }
+  if (typeof d.imageUrl === 'string' && d.imageUrl !== '' && isValidPosterImage(d.imageUrl)) {
+    out.imageUrl = d.imageUrl;
+  }
   if (d.original && typeof d.original === 'object') {
     const o = d.original as Record<string, unknown>;
     if (typeof o.title === 'string' && typeof o.body === 'string') out.original = { title: o.title, body: o.body };
@@ -83,6 +113,18 @@ export function normalizeDesign(raw: unknown): PosterDesign {
       .slice(-5) as Array<{ title: string; body: string }>;
   }
   return out;
+}
+
+/** Reject an invalid custom-design image in a supplied design value.
+ * ''/null/absent mean "no image" and pass. Anything else must be a
+ * valid compressed data URL — the admin is told, not silently stripped. */
+export function assertPosterImage(design: unknown): void {
+  const d = (design ?? {}) as Record<string, unknown>;
+  const v = d.imageUrl;
+  if (v === undefined || v === null || v === '') return;
+  if (typeof v !== 'string' || !isValidPosterImage(v)) {
+    throw ApiError.validation('Poster image must be a JPEG, PNG or WebP image under 200 KB');
+  }
 }
 
 function toView(row: {
@@ -293,6 +335,7 @@ export async function createPoster(
   let finalBody = body;
   let polished = false;
   let polishFailed = false;
+  assertPosterImage(design);
   let designOut = normalizeDesign(design);
   if (polish) {
     if (!geminiConfigured()) {
@@ -346,7 +389,10 @@ export async function updatePoster(
   if (parsed.data.design !== undefined) {
     // Merge the RAW patch over the stored design, then normalise once:
     // normalising the patch alone would re-default its missing fields
-    // (e.g. size) and clobber the stored values.
+    // (e.g. size) and clobber the stored values. An explicit '' imageUrl
+    // clears a stored image (normalise drops it); omitting the key
+    // keeps the stored image.
+    assertPosterImage(parsed.data.design);
     data.design = normalizeDesign({ ...normalizeDesign(existing.design), ...(parsed.data.design as Record<string, unknown>) });
   }
   const row = await db.schoolPoster.update({ where: { id }, data });

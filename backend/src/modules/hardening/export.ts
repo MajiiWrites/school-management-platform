@@ -98,10 +98,12 @@ export async function exportSchoolData(db: Db, schoolId: string, actorId: string
     ...c,
     teacher_phone: tryDecrypt(c.teacherPhoneEnc),
   }));
-  tables.staff = (tables.staff as any[]).map((s) => ({
-    ...s,
-    phone: tryDecrypt(s.phoneEnc),
-  }));
+  tables.staff = (tables.staff as any[]).map((s) => {
+    // Staff photos are data URLs (hundreds of KB): strip them from the
+    // export like phones are decrypted — an export must stay small.
+    const { photoUrl: _photoUrl, ...rest } = s as Record<string, unknown>;
+    return { ...rest, phone: tryDecrypt(s.phoneEnc) };
+  });
   tables.users = (tables.users as any[]).map(scrubUser);
 
   await writeAudit(db, {

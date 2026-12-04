@@ -11,11 +11,15 @@ export default function StudentPhotoInput({
   previewSrc,
   onChange,
   label = 'Photo (optional)',
+  alt = 'Student photo',
 }: {
   value: string | null | undefined;
   previewSrc?: string;
   onChange: (next: string | null | undefined) => void;
   label?: string;
+  /** Alt text for the preview image (2026-12-04 follow-up: reused for
+   * teacher photos, where "Student photo" would be wrong). */
+  alt?: string;
 }) {
   const galleryRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
@@ -42,7 +46,7 @@ export default function StudentPhotoInput({
       <p className="mb-1.5 text-sm font-medium text-slate-700">{label}</p>
       <div className="flex items-center gap-3">
         {displaySrc ? (
-          <img src={displaySrc} alt="Student photo" className="h-16 w-16 rounded-full object-cover" />
+          <img src={displaySrc} alt={alt} className="h-16 w-16 rounded-full object-cover" />
         ) : (
           <span className="flex h-16 w-16 items-center justify-center rounded-full bg-slate-100 text-2xl" aria-hidden>
             📷

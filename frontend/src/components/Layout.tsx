@@ -62,6 +62,10 @@ const NAV: { to: string; labelKey: string; icon: string; roles: Role[]; collegeO
   { to: '/recycle-bin', labelKey: 'recycle-bin', icon: '♻', roles: ['admin', 'platform_admin'] },
   { to: '/change-history', labelKey: 'change-history', icon: '↺', roles: ['admin', 'platform_admin'] },
   { to: '/settings', labelKey: 'settings', icon: '⚙', roles: ['admin', 'platform_admin'] },
+  // Admin profile (2026-12-04 follow-up, item 4b) — non-main (the
+  // 2026-12-02 sidebar trim keeps 10 main options); reachable from
+  // Settings > Account, the dashboard menu footer, and direct link.
+  { to: '/admin', labelKey: 'admin-profile', icon: '👤', roles: ['admin', 'platform_admin'] },
   // Posters (2026-12-04): AI poster/ad page — non-main (the 2026-12-02
   // sidebar trim keeps 10 main options); reachable from Settings >
   // AI / Poster and by direct link.
@@ -147,6 +151,12 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           <NavLink to="/settings" onClick={onNavigate} className={navLinkClass}>
             <span className="w-5 text-center">⚙</span>
             {nav('settings')}
+          </NavLink>
+        )}
+        {visibleNav.some((n) => n.to === '/admin') && (
+          <NavLink to="/admin" onClick={onNavigate} className={navLinkClass}>
+            <span className="w-5 text-center">👤</span>
+            {nav('admin-profile')}
           </NavLink>
         )}
         <p className="mt-2 truncate font-medium text-slate-700">{user?.email}</p>

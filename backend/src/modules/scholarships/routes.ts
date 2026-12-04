@@ -9,7 +9,7 @@ import { asyncHandler } from '../../lib/errors';
 import { authenticate } from '../../middleware/auth';
 import { requireAdmin, requireAdminOrClerk } from '../../middleware/rbac';
 import { requireSchool, schoolIdOf } from '../../middleware/tenant';
-import { createAward, getScholarshipPolicy, listAwards, revokeAward, updateAward } from './service';
+import { confirmAward, createAward, getScholarshipPolicy, listAwards, removeAward, updateAward } from './service';
 
 export const scholarshipsRouter = Router();
 scholarshipsRouter.use(authenticate, requireSchool);
@@ -26,6 +26,9 @@ scholarshipsRouter.get(
         top_n_3_5: policy.topN35,
         top_n_6_10: policy.topN610,
         default_pct: policy.defaultPct,
+        pct_1: policy.pct1,
+        pct_2: policy.pct2,
+        pct_3: policy.pct3,
       },
     });
   }),
@@ -62,11 +65,22 @@ scholarshipsRouter.patch(
   }),
 );
 
+// Confirm a proposed candidate (admin only). Optional { percent } in
+// the body overrides the proposal's percent at confirm time.
+scholarshipsRouter.post(
+  '/:id/confirm',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const data = await confirmAward(getDb(), schoolIdOf(req), req.params.id, req.body ?? {}, req.user?.sub ?? 'unknown');
+    res.json({ ok: true, data });
+  }),
+);
+
 scholarshipsRouter.delete(
   '/:id',
   requireAdmin,
   asyncHandler(async (req, res) => {
-    const data = await revokeAward(getDb(), schoolIdOf(req), req.params.id, req.user?.sub ?? 'unknown');
+    const data = await removeAward(getDb(), schoolIdOf(req), req.params.id, req.user?.sub ?? 'unknown');
     res.json({ ok: true, data });
   }),
 );

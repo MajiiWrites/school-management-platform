@@ -85,6 +85,7 @@ export default function SettingsPage() {
           <SectionLink label="Security & export" to="/security" />
         </SectionCard>
         <SectionCard title="Account" line="Language and sign-out. Email and password can't be changed here yet.">
+          <SectionLink label="My profile" to="/admin" />
           <SectionLink label="School & SMS" onClick={() => goTab('school')} />
         </SectionCard>
       </div>
@@ -170,6 +171,9 @@ function ScholarshipPolicyCard() {
           scholarship_top_n_3_5: s.scholarship_top_n_3_5 ?? 3,
           scholarship_top_n_6_10: s.scholarship_top_n_6_10 ?? 3,
           scholarship_default_pct: s.scholarship_default_pct ?? 50,
+          scholarship_pct_1: s.scholarship_pct_1 ?? s.scholarship_default_pct ?? 50,
+          scholarship_pct_2: s.scholarship_pct_2 ?? s.scholarship_default_pct ?? 50,
+          scholarship_pct_3: s.scholarship_pct_3 ?? s.scholarship_default_pct ?? 50,
         },
       });
       setS(updated);
@@ -186,7 +190,7 @@ function ScholarshipPolicyCard() {
       <div id="scholarship-policy">
         <h2 className="font-semibold text-slate-900">Scholarship policy</h2>
         <p className="mt-1 text-sm text-slate-500">
-          After mid-term or annual results are saved, the top students are listed under Fees &gt; Scholarships. New awards use the default percentage below.
+          After mid-term or annual results are saved, the top students are listed as proposals under Fees &gt; Scholarships — nothing is awarded until you confirm it there. Each position has its own default percentage, still editable per student.
         </p>
       </div>
       {error && <ErrorBanner message={error} />}
@@ -224,6 +228,36 @@ function ScholarshipPolicyCard() {
               max={100}
               value={s.scholarship_default_pct ?? 50}
               onChange={(e) => setS({ ...s, scholarship_default_pct: Number(e.target.value) })}
+            />
+          </Field>
+          <Field label="1st place percent">
+            <input
+              className={inputCls}
+              type="number"
+              min={0}
+              max={100}
+              value={s.scholarship_pct_1 ?? s.scholarship_default_pct ?? 50}
+              onChange={(e) => setS({ ...s, scholarship_pct_1: Number(e.target.value) })}
+            />
+          </Field>
+          <Field label="2nd place percent">
+            <input
+              className={inputCls}
+              type="number"
+              min={0}
+              max={100}
+              value={s.scholarship_pct_2 ?? s.scholarship_default_pct ?? 50}
+              onChange={(e) => setS({ ...s, scholarship_pct_2: Number(e.target.value) })}
+            />
+          </Field>
+          <Field label="3rd place percent">
+            <input
+              className={inputCls}
+              type="number"
+              min={0}
+              max={100}
+              value={s.scholarship_pct_3 ?? s.scholarship_default_pct ?? 50}
+              onChange={(e) => setS({ ...s, scholarship_pct_3: Number(e.target.value) })}
             />
           </Field>
         </div>
@@ -316,7 +350,10 @@ function SchoolSettingsTab() {
     try {
       // Registration details are read-only: strip them from the PATCH
       // body so the backend never receives them as an edit attempt.
-      const { tehsil: _tehsil, district: _district, province: _province, category: _category, org_type: _orgType, admin_name: _adminName, admin_phone_masked: _masked, ...editable } = s;
+      // Also strip derived/read-only keys the GET response carries
+      // (gemini_configured, archived_session_ids): the backend
+      // tolerates them since 2026-12-04, but they are never edits.
+      const { tehsil: _tehsil, district: _district, province: _province, category: _category, org_type: _orgType, admin_name: _adminName, admin_phone_masked: _masked, gemini_configured: _gemini, archived_session_ids: _archived, ...editable } = s;
       await api('/settings', { method: 'PATCH', body: editable });
       // Round 5 (F2): the language + session settings are cached per
       // session — a save must invalidate that cache or the new values

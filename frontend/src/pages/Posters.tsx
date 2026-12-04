@@ -17,19 +17,20 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiClientError, api } from '../lib/api';
+import { compressPhoto, PHOTO_ACCEPT } from '../lib/photo';
 import type { SchoolSettings } from '../lib/types';
 import { downloadBlob } from '../lib/utils';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, inputCls, Spinner, useToast } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 
-export type PosterTemplate = 'announcement' | 'admission' | 'event';
+export type PosterTemplate = 'announcement' | 'admission' | 'event' | 'result';
 export type PosterSize = '4:5' | '1:1';
 
 export interface PosterRow {
   id: string;
   title: string;
   body: string;
-  design: { template: PosterTemplate; size: PosterSize; original?: { title: string; body: string }; history?: Array<{ title: string; body: string }> };
+  design: { template: PosterTemplate; size: PosterSize; accentColor?: string; imageUrl?: string; original?: { title: string; body: string }; history?: Array<{ title: string; body: string }> };
   polished: boolean;
   source_announcement_id: string | null;
   created_at: string;
@@ -49,7 +50,18 @@ const TEMPLATE_COLORS: Record<PosterTemplate, { band: string; rule: string; titl
   announcement: { band: '#14532d', rule: '#f59e0b', title: '#14532d' },
   admission: { band: '#b45309', rule: '#14532d', title: '#92400e' },
   event: { band: '#1e3a5f', rule: '#f59e0b', title: '#1e3a5f' },
+  result: { band: '#7c2d12', rule: '#f59e0b', title: '#7c2d12' },
 };
+
+/** Free starter templates (2026-12-04 follow-up, item 3). Starting
+ * points only: picking one fills the editor and everything stays
+ * editable — the template never locks the design. */
+export const POSTER_STARTERS: Array<{ template: PosterTemplate; label: string; blurb: string; title: string; body: string }> = [
+  { template: 'admission', label: 'Admission open', blurb: 'New admissions for the next session', title: 'Admissions Open', body: 'Admissions are open for Classes 1 to 5.\nVisit the school office with the birth certificate.' },
+  { template: 'result', label: 'Result / topper', blurb: 'Announce a topper or exam result', title: 'Our Topper', body: 'Congratulations to our topper!\nResult: 274 out of 300 marks.' },
+  { template: 'event', label: 'School event', blurb: 'A function, sports day or parent meeting', title: 'Annual Function', body: 'All parents are invited.\nSaturday, 9:00 AM at the school ground.' },
+  { template: 'announcement', label: 'Announcement', blurb: 'A general notice for parents', title: 'Important Notice', body: 'The school will remain closed tomorrow.\nClasses resume the day after.' },
+];
 
 function escapeXml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -85,7 +97,11 @@ function wrapText(text: string, maxWidth: number, fontSize: number, factor = 0.5
   return lines;
 }
 
-/** Build the poster SVG. All text is XML-escaped by construction. */
+/** Build the poster SVG. All text is XML-escaped by construction.
+ * accentColor (custom mode) replaces the template palette wholesale:
+ * band, rule and title all take the accent. imageUrl (custom mode) is
+ * a compressed data URL drawn as a full-width photo zone below the
+ * band; title/body shift down so nothing overlaps. */
 export function buildPosterSvg(input: {
   schoolName: string;
   logoUrl?: string;
@@ -93,11 +109,18 @@ export function buildPosterSvg(input: {
   body: string;
   template: PosterTemplate;
   size: PosterSize;
+  accentColor?: string;
+  imageUrl?: string;
 }): string {
   const { w, h } = POSTER_DIMS[input.size];
   const colors = TEMPLATE_COLORS[input.template];
+  const band = input.accentColor ?? colors.band;
+  const rule = input.accentColor ?? colors.rule;
+  const titleColor = input.accentColor ?? colors.title;
   const bandH = input.size === '4:5' ? 380 : 300;
   const hasLogo = Boolean(input.logoUrl?.startsWith('data:image/'));
+  const hasImage = Boolean(input.imageUrl?.startsWith('data:image/'));
+  const imgH = hasImage ? 360 : 0;
   const cx = w / 2;
 
   const nameLines = wrapText(input.schoolName || 'School', w - 160, 62, 0.56).slice(0, 2);
@@ -111,11 +134,11 @@ export function buildPosterSvg(input: {
 
   const titleLines = wrapText(input.title, w - 200, 86).slice(0, 3);
   const bodyLines = wrapText(input.body, w - 220, 44).slice(0, 10);
-  const titleStartY = bandH + 150;
+  const titleStartY = bandH + imgH + 150;
   const titleSvg = titleLines
     .map(
       (line, i) =>
-        `<text x="${cx}" y="${titleStartY + i * 102}" text-anchor="middle" font-family="system-ui,'Segoe UI',Arial,sans-serif" font-size="86" font-weight="800" fill="${colors.title}"${hasRtl(line) ? ' direction="rtl"' : ''}>${escapeXml(line)}</text>`,
+        `<text x="${cx}" y="${titleStartY + i * 102}" text-anchor="middle" font-family="system-ui,'Segoe UI',Arial,sans-serif" font-size="86" font-weight="800" fill="${titleColor}"${hasRtl(line) ? ' direction="rtl"' : ''}>${escapeXml(line)}</text>`,
     )
     .join('');
   const bodyStartY = titleStartY + titleLines.length * 102 + 30;
@@ -131,16 +154,23 @@ export function buildPosterSvg(input: {
       `<image href="${escapeXml(input.logoUrl!)}" x="${cx - 72}" y="32" width="144" height="144" clip-path="url(#logoClip)" preserveAspectRatio="xMidYMid slice"/>`
     : '';
 
+  // Photo zone: no clipPath (ids would collide when several SVGs share
+  // a page); the <image> viewport itself crops with slice.
+  const imageSvg = hasImage
+    ? `<image href="${escapeXml(input.imageUrl!)}" x="0" y="${bandH + 6}" width="${w}" height="${imgH - 6}" preserveAspectRatio="xMidYMid slice"/>`
+    : '';
+
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
     `<rect width="${w}" height="${h}" fill="#f7f5ef"/>` +
-    `<rect width="${w}" height="${bandH}" fill="${colors.band}"/>` +
-    `<rect y="${bandH}" width="${w}" height="6" fill="${colors.rule}"/>` +
+    `<rect width="${w}" height="${bandH}" fill="${band}"/>` +
+    `<rect y="${bandH}" width="${w}" height="6" fill="${rule}"/>` +
     logoSvg +
+    imageSvg +
     nameSvg +
     titleSvg +
     bodySvg +
-    `<rect y="${h - 40}" width="${w}" height="6" fill="${colors.rule}"/>` +
+    `<rect y="${h - 40}" width="${w}" height="6" fill="${rule}"/>` +
     `</svg>`
   );
 }
@@ -197,6 +227,12 @@ export default function PostersPage() {
   const [template, setTemplate] = useState<PosterTemplate>('announcement');
   const [size, setSize] = useState<PosterSize>('4:5');
   const [polish, setPolish] = useState(false);
+  // Custom design (2026-12-04 follow-up, item 3): an accent colour
+  // overriding the template palette, and an optional compressed photo.
+  // '' accent = template colours. null image = no photo.
+  const [accentColor, setAccentColor] = useState('');
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [deleting, setDeleting] = useState<PosterRow | null>(null);
@@ -231,6 +267,8 @@ export default function PostersPage() {
     setTemplate('announcement');
     setSize('4:5');
     setPolish(false);
+    setAccentColor('');
+    setImageUrl(null);
     setCreating(true);
   };
 
@@ -241,12 +279,49 @@ export default function PostersPage() {
     setTemplate(p.design.template);
     setSize(p.design.size);
     setPolish(false);
+    setAccentColor(p.design.accentColor ?? '');
+    setImageUrl(p.design.imageUrl ?? null);
     setCreating(true);
   };
 
+  /** Start from a free template: fills the editor with starter copy —
+   * everything stays editable, nothing is saved until Save. */
+  const startFromTemplate = (s: (typeof POSTER_STARTERS)[number]) => {
+    setEditing(null);
+    setTitle(s.title);
+    setBody(s.body);
+    setTemplate(s.template);
+    setSize('4:5');
+    setPolish(false);
+    setAccentColor('');
+    setImageUrl(null);
+    setCreating(true);
+  };
+
+  const onPhotoFile = async (file: File | undefined) => {
+    if (!file) return;
+    setPhotoBusy(true);
+    try {
+      setImageUrl(await compressPhoto(file));
+    } catch (e) {
+      push('error', e instanceof Error ? e.message : 'Couldn’t use this photo.');
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const designPayload = () => {
+    const design: { template: PosterTemplate; size: PosterSize; accentColor?: string; imageUrl?: string } = { template, size };
+    if (accentColor) design.accentColor = accentColor;
+    // Editing: '' clears a stored image. Creating: omit when no image.
+    if (editing) design.imageUrl = imageUrl ?? '';
+    else if (imageUrl) design.imageUrl = imageUrl;
+    return design;
+  };
+
   const previewSvg = useMemo(
-    () => buildPosterSvg({ schoolName, logoUrl, title: title || 'Your title', body: body || 'Your message', template, size }),
-    [schoolName, logoUrl, title, body, template, size],
+    () => buildPosterSvg({ schoolName, logoUrl, title: title || 'Your title', body: body || 'Your message', template, size, accentColor: accentColor || undefined, imageUrl: imageUrl ?? undefined }),
+    [schoolName, logoUrl, title, body, template, size, accentColor, imageUrl],
   );
 
   const save = async () => {
@@ -259,7 +334,7 @@ export default function PostersPage() {
       if (editing) {
         const updated = await api<PosterRow>(`/posters/${editing.id}`, {
           method: 'PATCH',
-          body: { title: title.trim(), body: body.trim(), design: { template, size } },
+          body: { title: title.trim(), body: body.trim(), design: designPayload() },
         });
         setPosters((list) => list.map((p) => (p.id === updated.id ? updated : p)));
         setEditing(updated);
@@ -267,7 +342,7 @@ export default function PostersPage() {
       } else {
         const created = await api<PosterRow & { polish_failed?: boolean }>('/posters', {
           method: 'POST',
-          body: { title: title.trim(), body: body.trim(), design: { template, size }, polish: polish && geminiConfigured },
+          body: { title: title.trim(), body: body.trim(), design: designPayload(), polish: polish && geminiConfigured },
         });
         if (created.polish_failed) push('error', 'AI polish failed — saved your text as entered.');
         else push('success', 'Poster saved.');
@@ -307,9 +382,9 @@ export default function PostersPage() {
     }
   };
 
-  const download = async (p: { title: string; body: string; design: { template: PosterTemplate; size: PosterSize } }, id?: string) => {
+  const download = async (p: { title: string; body: string; design: { template: PosterTemplate; size: PosterSize; accentColor?: string; imageUrl?: string } }, id?: string) => {
     try {
-      const svg = buildPosterSvg({ schoolName, logoUrl, title: p.title, body: p.body, template: p.design.template, size: p.design.size });
+      const svg = buildPosterSvg({ schoolName, logoUrl, title: p.title, body: p.body, template: p.design.template, size: p.design.size, accentColor: p.design.accentColor, imageUrl: p.design.imageUrl });
       const blob = await renderPosterPng(svg, p.design.size);
       downloadBlob(blob, posterFilename(p.title, id));
     } catch (e) {
@@ -320,7 +395,7 @@ export default function PostersPage() {
   const share = async (p: PosterRow) => {
     setBusyId(p.id);
     try {
-      const svg = buildPosterSvg({ schoolName, logoUrl, title: p.title, body: p.body, template: p.design.template, size: p.design.size });
+      const svg = buildPosterSvg({ schoolName, logoUrl, title: p.title, body: p.body, template: p.design.template, size: p.design.size, accentColor: p.design.accentColor, imageUrl: p.design.imageUrl });
       const blob = await renderPosterPng(svg, p.design.size);
       const file = new File([blob], posterFilename(p.title, p.id), { type: 'image/png' });
       if (typeof navigator.share === 'function' && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
@@ -374,6 +449,30 @@ export default function PostersPage() {
         </Card>
       )}
 
+      {!creating && (
+        <div className="mt-6">
+          <h2 className="text-base font-semibold">Start from a template</h2>
+          <p className="mt-1 text-sm text-slate-500">Free starters — pick one and edit everything. No fixed design is forced.</p>
+          <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {POSTER_STARTERS.map((s) => (
+              <button key={s.template} type="button" onClick={() => startFromTemplate(s)} className="overflow-hidden rounded-xl border border-slate-200 bg-white text-left hover:border-brand-500">
+                <div className="[&_svg]:h-auto [&_svg]:w-full">
+                  <div
+                    dangerouslySetInnerHTML={{
+                      __html: buildPosterSvg({ schoolName, logoUrl, title: s.title, body: s.body, template: s.template, size: '4:5' }),
+                    }}
+                  />
+                </div>
+                <div className="p-3">
+                  <p className="font-medium">{s.label}</p>
+                  <p className="mt-0.5 text-xs text-slate-500">{s.blurb}</p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {creating && (
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           <Card className="p-4">
@@ -391,6 +490,7 @@ export default function PostersPage() {
                     <option value="announcement">Announcement</option>
                     <option value="admission">Admission</option>
                     <option value="event">Event</option>
+                    <option value="result">Result / topper</option>
                   </select>
                 </Field>
                 <Field label="Size">
@@ -399,6 +499,48 @@ export default function PostersPage() {
                     <option value="1:1">Square (1:1)</option>
                   </select>
                 </Field>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-3">
+                <p className="text-sm font-medium">Custom design</p>
+                <p className="mt-0.5 text-xs text-slate-500">Optional — leave empty to use the style colours above. Nothing here is fixed: change it any time.</p>
+                <div className="mt-3 grid grid-cols-2 gap-3">
+                  <Field label="Accent colour">
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        className="h-9 w-12 cursor-pointer rounded border border-slate-300 bg-white p-0.5"
+                        value={accentColor || TEMPLATE_COLORS[template].band}
+                        onChange={(e) => setAccentColor(e.target.value)}
+                        aria-label="Accent colour"
+                      />
+                      {accentColor ? (
+                        <button type="button" className="text-sm font-medium text-brand-700 hover:underline" onClick={() => setAccentColor('')}>
+                          Use style colours
+                        </button>
+                      ) : (
+                        <span className="text-sm text-slate-500">Style colours</span>
+                      )}
+                    </span>
+                  </Field>
+                  <Field label="Photo (optional)">
+                    <input
+                      type="file"
+                      accept={PHOTO_ACCEPT}
+                      className={inputCls}
+                      disabled={photoBusy}
+                      onChange={(e) => void onPhotoFile(e.target.files?.[0])}
+                    />
+                    <span className="mt-1 block text-xs text-slate-500">E.g. the topper&rsquo;s photo. Compressed to under 200 KB.</span>
+                  </Field>
+                </div>
+                {imageUrl && (
+                  <div className="mt-3 flex items-center gap-3">
+                    <img src={imageUrl} alt="Poster photo" className="h-16 w-16 rounded-lg object-cover" />
+                    <button type="button" className="text-sm font-medium text-red-600 hover:underline" onClick={() => setImageUrl(null)}>
+                      Remove photo
+                    </button>
+                  </div>
+                )}
               </div>
               {!editing && (
                 <label className="flex items-start gap-2 text-sm text-slate-600">
@@ -419,7 +561,7 @@ export default function PostersPage() {
                 )}
                 <Button
                   variant="secondary"
-                  onClick={() => void download({ title: title || 'Your title', body: body || 'Your message', design: { template, size } }, editing?.id)}
+                  onClick={() => void download({ title: title || 'Your title', body: body || 'Your message', design: designPayload() }, editing?.id)}
                 >
                   Download PNG
                 </Button>
@@ -453,7 +595,7 @@ export default function PostersPage() {
               <div className="[&_svg]:h-auto [&_svg]:w-full">
                 <div
                   dangerouslySetInnerHTML={{
-                    __html: buildPosterSvg({ schoolName, logoUrl, title: p.title, body: p.body, template: p.design.template, size: p.design.size }),
+                    __html: buildPosterSvg({ schoolName, logoUrl, title: p.title, body: p.body, template: p.design.template, size: p.design.size, accentColor: p.design.accentColor, imageUrl: p.design.imageUrl }),
                   }}
                 />
               </div>

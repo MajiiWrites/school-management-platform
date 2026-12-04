@@ -72,7 +72,24 @@ function fullPhone(enc: string | null | undefined): string | null {
   }
 }
 
-export function toPublicStaff(s: any): Record<string, unknown> {
+// --- Staff photo (2026-12-04 follow-up, item 4) --------------------------
+// Same precedent as the student photo: the browser compresses to
+// <=200KB and stores a data URL on the staff record. Mirrors
+// students/service.ts (PHOTO_DATA_URL_MAX_CHARS + regex) as a local
+// copy — importing across modules would couple staff to the whole
+// student service. Keep the two in sync.
+/** Max data-URL length accepted for a staff photo (~200KB binary). */
+export const PHOTO_DATA_URL_MAX_CHARS = 280_000;
+const PHOTO_DATA_URL_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+/** True for a well-formed JPEG/PNG/WebP base64 data URL within the cap. */
+export function isValidPhotoDataUrl(value: string): boolean {
+  return value.length <= PHOTO_DATA_URL_MAX_CHARS && PHOTO_DATA_URL_RE.test(value);
+}
+
+const PHOTO_ERROR = 'Photo must be a JPEG, PNG or WebP image under 200 KB';
+
+export function toPublicStaff(s: any, opts?: { includePhoto?: boolean }): Record<string, unknown> {
   return {
     id: s.id, school_id: s.schoolId, name: s.name, role: s.role,
     phone_masked: maskedPhone(s.phoneEnc), phone: fullPhone(s.phoneEnc), email: s.email ?? null,
@@ -80,6 +97,10 @@ export function toPublicStaff(s: any): Record<string, unknown> {
     joining_date: s.joiningDate ? (s.joiningDate instanceof Date ? s.joiningDate.toISOString().slice(0, 10) : s.joiningDate) : null,
     subjects: (s.subjects as string[] | null) ?? [],
     salary_monthly: s.salaryMonthly ?? null,
+    // Photo: lists carry only has_photo (a data URL per row would bloat
+    // the list JSON); the single-staff GET includes the data URL.
+    has_photo: Boolean((s as any).photoUrl),
+    ...(opts?.includePhoto ? { photo_url: (s as any).photoUrl ?? null } : {}),
     created_at: s.createdAt, updated_at: s.updatedAt,
   };
 }
@@ -124,7 +145,7 @@ export async function listStaff(
 
 export async function createStaff(
   db: Db, schoolId: string,
-  input: { name: string; role: string; phone?: string | null; email?: string | null; joining_date?: string | null; subjects?: string[]; salary_monthly?: number | null; cnic?: string | null },
+  input: { name: string; role: string; phone?: string | null; email?: string | null; joining_date?: string | null; subjects?: string[]; salary_monthly?: number | null; cnic?: string | null; photo_url?: string | null },
   actorId: string,
 ): Promise<any> {
   const name = input.name?.trim();
@@ -135,6 +156,11 @@ export async function createStaff(
   if (input.salary_monthly !== undefined && input.salary_monthly !== null && (!Number.isInteger(input.salary_monthly) || input.salary_monthly < 0)) {
     throw ApiError.validation('salary_monthly must be an integer >= 0');
   }
+  // Photo (service re-check: the approval-queue replay reaches here
+  // with a stored payload, so the route schema alone is not enough).
+  if (input.photo_url !== undefined && input.photo_url !== null && input.photo_url !== '' && !isValidPhotoDataUrl(input.photo_url)) {
+    throw ApiError.validation(PHOTO_ERROR);
+  }
   const phone = phoneFields(input.phone ?? null);
   const cnic = cnicFields(input.cnic ?? null);
   const created = await db.staff.create({
@@ -144,6 +170,7 @@ export async function createStaff(
       joiningDate: input.joining_date ? dateOnly(input.joining_date) : null,
       subjects: subjectsOf(input.subjects), salaryMonthly: input.salary_monthly ?? null,
       cnicEnc: cnic.enc, cnicHash: cnic.hash,
+      photoUrl: input.photo_url ? input.photo_url : null,
     },
   });
   await logCreate(db, {
@@ -160,7 +187,7 @@ export async function createStaff(
 export async function getStaff(db: Db, schoolId: string, id: string): Promise<any> {
   const s = await db.staff.findFirst({ where: { id, schoolId } });
   if (!s) throw ApiError.notFound('Staff member not found');
-  return toPublicStaff(s);
+  return toPublicStaff(s, { includePhoto: true });
 }
 
 async function getStaffRow(db: Db, schoolId: string, id: string): Promise<any> {
@@ -171,7 +198,7 @@ async function getStaffRow(db: Db, schoolId: string, id: string): Promise<any> {
 
 export async function updateStaff(
   db: Db, schoolId: string, id: string,
-  patch: { name?: string; role?: string; phone?: string | null; email?: string | null; joining_date?: string | null; subjects?: string[]; salary_monthly?: number | null; cnic?: string | null },
+  patch: { name?: string; role?: string; phone?: string | null; email?: string | null; joining_date?: string | null; subjects?: string[]; salary_monthly?: number | null; cnic?: string | null; photo_url?: string | null },
   actorId: string,
 ): Promise<any> {
   const s = await getStaffRow(db, schoolId, id);
@@ -216,6 +243,13 @@ export async function updateStaff(
   if (patch.salary_monthly !== undefined) {
     if (patch.salary_monthly !== null && (!Number.isInteger(patch.salary_monthly) || patch.salary_monthly < 0)) throw ApiError.validation('salary_monthly must be an integer >= 0');
     data.salaryMonthly = patch.salary_monthly;
+  }
+  if (patch.photo_url !== undefined) {
+    // '' clears the photo; a data URL must pass the same validation as
+    // create (approval replay reaches here with a stored payload).
+    if (patch.photo_url === '' || patch.photo_url === null) data.photoUrl = null;
+    else if (!isValidPhotoDataUrl(patch.photo_url)) throw ApiError.validation(PHOTO_ERROR);
+    else data.photoUrl = patch.photo_url;
   }
   if (Object.keys(data).length === 0) return toPublicStaff(s);
   const updated = await db.staff.update({ where: { id }, data });

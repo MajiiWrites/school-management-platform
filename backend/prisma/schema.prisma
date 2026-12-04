@@ -855,6 +855,9 @@ model Staff {
   joiningDate   DateTime? @db.Date
   subjects      Json      @default("[]") @db.JsonB
   salaryMonthly Int?
+  // Teacher/staff photo (2026-12-04): client-compressed data URL, same
+  // precedent as students.photoUrl. Length CHECK lives in migration SQL.
+  photoUrl      String?
   createdAt     DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt     DateTime  @updatedAt @db.Timestamptz(6)
 
