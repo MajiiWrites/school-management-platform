@@ -54,11 +54,34 @@ export { VisionResponseError };
 
 const numericField = z.union([z.number(), z.string(), z.null()]).optional();
 
+/**
+ * Subject marks, in EITHER shape the model may return:
+ * - PREFERRED (what the responseSchema asks for): an ARRAY of
+ *   {subject, marks} entries. A free-form OBJECT is what the model
+ *   handled poorly live (2026-12-04: subject columns came back with
+ *   subject_marks {} and every mark null — silent data loss).
+ * - DEFENSIVE fallback: the old free-form OBJECT {Subject: marks}.
+ *   An object-shaped reply must still map correctly, never silently
+ *   drop. Ingestion normalises both to the same object shape.
+ */
+const SubjectMarksField = z
+  .union([
+    z.array(
+      z.object({
+        subject: z.string(),
+        marks: z.union([z.number(), z.string(), z.null()]),
+      }),
+    ),
+    z.record(z.string(), z.union([z.number(), z.string(), z.null()])),
+  ])
+  .nullable()
+  .optional();
+
 const ResultVisionRowSchema = z.object({
   roll_no: numericField,
   student_name: z.string(),
   father_name: z.string().nullable().optional(),
-  subject_marks: z.record(z.string(), z.union([z.number(), z.string(), z.null()])).nullable().optional(),
+  subject_marks: SubjectMarksField,
   obtained_marks: numericField,
   total_marks: numericField,
   percentage: numericField,
@@ -179,6 +202,16 @@ const CONFIDENCE_FIELDS = [
   'remarks',
 ] as const;
 
+/** Marks payload fields: absence here means the cell is blank and
+ * must read as low confidence (see expandConfidence). */
+const MARK_CONFIDENCE_FIELDS: readonly string[] = [
+  'obtained_marks',
+  'total_marks',
+  'percentage',
+  'grade',
+  'position',
+];
+
 function expandConfidence(
   modelRow: ResultVisionModelRow,
   present: Record<string, boolean>,
@@ -193,10 +226,43 @@ function expandConfidence(
   for (const field of CONFIDENCE_FIELDS) {
     const explicit = perField?.[field];
     if (typeof explicit === 'number' && Number.isFinite(explicit)) conf[field] = clamp(explicit);
+    // An absent MARKS cell is never confident, even when the model
+    // reports high row-level confidence: a blank-marks row (e.g. an
+    // absent student) must still highlight in review. Row-level
+    // confidence applies only to marks cells that are actually
+    // present. Absence of remarks/father/roll is common (optional
+    // columns) and must not tank confidence — those keep the
+    // row-level/default value below.
+    else if (!present[field] && MARK_CONFIDENCE_FIELDS.includes(field)) conf[field] = 0.3;
     else if (rowLevel !== null) conf[field] = rowLevel;
     else conf[field] = present[field] ? 0.9 : 0.3;
   }
   return conf;
+}
+
+/**
+ * Normalise the model's subject marks to one {label: rawMark} map,
+ * whichever shape arrived: the preferred ARRAY of {subject, marks}
+ * entries, or the legacy free-form OBJECT. A duplicate label in the
+ * array form keeps the LAST entry. Entries with a blank label or no
+ * marks value are skipped here (the caller treats a null/blank mark
+ * exactly as the object form always did: skipped, never guessed).
+ */
+function normalizeSubjectMarks(
+  raw: ResultVisionModelRow['subject_marks'],
+): Record<string, unknown> {
+  if (Array.isArray(raw)) {
+    const out: Record<string, unknown> = {};
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const label = item.subject.replace(/\s+/g, ' ').trim();
+      if (!label) continue;
+      out[label] = item.marks ?? null;
+    }
+    return out;
+  }
+  if (raw && typeof raw === 'object') return raw;
+  return {};
 }
 
 export function ingestResultVisionRows(modelRows: ResultVisionModelRow[]): IngestedResultVisionRows {
@@ -224,7 +290,7 @@ export function ingestResultVisionRows(modelRows: ResultVisionModelRow[]): Inges
     const subjectMarks: Record<string, number> = {};
     const extra: Record<string, string> = {};
     const subjectConf: Record<string, number> = {};
-    for (const [label, rawMark] of Object.entries(m.subject_marks ?? {})) {
+    for (const [label, rawMark] of Object.entries(normalizeSubjectMarks(m.subject_marks))) {
       const labelClean = label.replace(/\s+/g, ' ').trim();
       if (!labelClean) continue;
       if (rawMark === null || rawMark === undefined || (typeof rawMark === 'string' && rawMark.trim() === '')) continue;
@@ -304,16 +370,78 @@ export interface ResultVisionAssessment {
   warnings: string[];
 }
 
+/** A row carries result content when it has any of the actual result
+ * payload: obtained marks, subject marks, a percentage, a grade, or
+ * a position. A roll number or a total alone is NOT result content —
+ * a row of only name + roll + total on a marks sheet is a degraded
+ * read (the live 2026-12-04 subject-columns failure: every row had
+ * roll/total but no marks at all, and the old gate let it through). */
+function rowHasResultContent(row: ParsedResultRow): boolean {
+  return (
+    row.obtained_marks !== null ||
+    Object.keys(row.subject_marks).length > 0 ||
+    row.percentage !== null ||
+    row.grade !== null ||
+    row.position !== null
+  );
+}
+
+/** Words that can only be an identity/title heading, never a numeric
+ * or subject column — mirroring the Tesseract parser's heading
+ * vocabulary (resultSheets.ts), English and Urdu. Anything else in a
+ * heading is presumed a mark-bearing column (subject names are
+ * free-form, so they cannot be enumerated). */
+const IDENTITY_HEADING_WORDS = new Set([
+  'roll', 'sr', 'no', 'number', 'student', 'name', 'father', 'remarks',
+  'remark', 's', 'o', 'class', 'section', 'school', 'result', 'sheet',
+  'monthly', 'test', 'exam', 'paper', 'term', 'session',
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
+  'september', 'october', 'november', 'december',
+  'رول', 'نمبر', 'شمار', 'طالب', 'علم', 'نام', 'والد', 'ولدیت', 'ریمارکس',
+]);
+
+const NUMERIC_HEADING_HINT = /\b(obt|obtained|total|max|marks?|percent|percentage|grade|position|pos|rank|score)\b/;
+
+/** Urdu words that can only mean a numeric column (same vocabulary
+ * as the Tesseract parser): حاصل کردہ = obtained, کل/کُل = total,
+ * فیصد = percentage, گریڈ = grade, پوزیشن = position. */
+const URDU_NUMERIC_WORDS = new Set(['حاصل', 'کردہ', 'کل', 'کُل', 'فیصد', 'گریڈ', 'پوزیشن']);
+
+/**
+ * True when the sheet's headings declare at least one numeric or
+ * subject column: a heading carrying a numeric hint word (English or
+ * Urdu), or any heading that is not purely identity/title vocabulary
+ * (a subject name). Empty headings declare nothing — the rule is
+ * strictly headings-conditioned, so a reply with no headings is
+ * never gated by this rule (it surfaces via warnings instead).
+ */
+export function headingsDeclareNumericColumns(headings: string[]): boolean {
+  return headings.some((h) => {
+    const tokens = [...(h.toLowerCase().match(/[a-z%]+/g) ?? []), ...(h.match(/[\u0600-\u06FF]+/g) ?? [])];
+    if (tokens.length === 0) return false;
+    if (tokens.some((w) => w === '%' || NUMERIC_HEADING_HINT.test(w) || URDU_NUMERIC_WORDS.has(w))) {
+      return true;
+    }
+    return !tokens.every((w) => IDENTITY_HEADING_WORDS.has(w) || /^\d+$/.test(w));
+  });
+}
+
 /**
  * Garbage gate (result vision path only). Fires ONLY on obvious
- * garbage: zero rows, or >= 50% of rows with symbol-only names (no
- * letters at all), or >= 50% of rows with fragment names (<= 2
- * letters). Anything else passes with warnings — a real sheet with
- * a few unreadable cells must still reach review.
+ * garbage: zero rows, >= 50% of rows with symbol-only names (no
+ * letters at all), >= 50% of rows with fragment names (<= 2
+ * letters), or — the 2026-12-04 silent-loss fix — >= 50% of rows
+ * with NO result content at all on a sheet whose headings declare
+ * numeric/subject columns (or whose rows demonstrably carry totals).
+ * Anything else passes with warnings — a real sheet with a few
+ * unreadable cells must still reach review, and a single
+ * legitimately blank row (e.g. an absent student) on an otherwise
+ * populated sheet is kept, with low confidence and a warning.
  */
 export function assessResultVisionRead(
   rows: ParsedResultRow[],
   stats: { droppedEmpty: number; titleEchoDropped: number; unreadableNumbers: number },
+  headings: string[] = [],
 ): ResultVisionAssessment {
   const warnings: string[] = [];
   if (rows.length === 0) {
@@ -326,6 +454,14 @@ export function assessResultVisionRead(
     warnings.push(VISION_UNREADABLE_MESSAGE);
     return { gate: 'unreadable', warnings };
   }
+  const emptyContent = rows.filter((r) => !rowHasResultContent(r)).length;
+  if (emptyContent / rows.length >= 0.5 && headingsDeclareNumericColumns(headings)) {
+    warnings.push(VISION_UNREADABLE_MESSAGE);
+    warnings.push(
+      `${emptyContent} of ${rows.length} rows have no marks at all — the read looks incomplete.`,
+    );
+    return { gate: 'unreadable', warnings };
+  }
   if (stats.titleEchoDropped > 0) {
     warnings.push(`${stats.titleEchoDropped} title/header line(s) ignored.`);
   }
@@ -336,6 +472,9 @@ export function assessResultVisionRead(
     warnings.push(
       `${stats.unreadableNumbers} number(s) could not be read clearly — left blank, not guessed.`,
     );
+  }
+  if (emptyContent > 0) {
+    warnings.push(`${emptyContent} row(s) have no marks at all — left blank, not guessed.`);
   }
   const missingObtained = rows.filter((r) => r.obtained_marks === null).length;
   if (missingObtained / rows.length >= 0.5) {
@@ -362,7 +501,7 @@ export const RESULT_VISION_MODEL_PROMPT = [
   'Read this photo of a handwritten or printed result sheet (a table of student marks). Return ONLY the JSON described by the response schema — no other text.',
   '',
   'Rules:',
-  '- The sheet\'s OWN headings decide what each column means. Headings may be in English or Urdu. A heading that is not roll/name/father/obtained/total/percentage/grade/position/remarks is a SUBJECT name: its marks go in subject_marks under that exact heading.',
+  '- The sheet\'s OWN headings decide what each column means. Headings may be in English or Urdu. A heading that is not roll/name/father/obtained/total/percentage/grade/position/remarks is a SUBJECT name: return one entry in subject_marks for it, {"subject": "<the exact heading>", "marks": <the number or null>}. Return subject_marks as an ARRAY of {subject, marks} entries — never as a free-form object. If a subject mark cannot be read clearly, use marks: null, never guess.',
   '- Copy every name, subject name, and grade letter EXACTLY as printed (English, Urdu, or Roman Urdu). Never correct, translate, or re-spell a name.',
   '- One printed row is one row. Never invent, split, or duplicate a row. Ignore title lines, subtitles, and repeated header lines — they are not rows.',
   '- If a number cannot be read clearly, set it to null. Never guess or complete a number.',
@@ -382,7 +521,21 @@ const RESULT_VISION_RESPONSE_SCHEMA = {
           roll_no: { type: 'NUMBER' },
           student_name: { type: 'STRING' },
           father_name: { type: 'STRING' },
-          subject_marks: { type: 'OBJECT' },
+          // Subjects as an ARRAY of {subject, marks}: the free-form
+          // OBJECT shape was handled poorly live (subject_marks {}
+          // with every mark null). The parser still accepts the
+          // object shape defensively (see SubjectMarksField).
+          subject_marks: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                subject: { type: 'STRING' },
+                marks: { type: 'NUMBER' },
+              },
+              required: ['subject', 'marks'],
+            },
+          },
           obtained_marks: { type: 'NUMBER' },
           total_marks: { type: 'NUMBER' },
           percentage: { type: 'NUMBER' },
@@ -427,14 +580,82 @@ export interface ResultVisionOutcome {
   rawText: string;
 }
 
+/** Marker recorded in warnings whenever the one gate retry was used,
+ * so a re-read is visible in logs and on the review screen. */
+export const VISION_GATE_RETRY_WARNING =
+  'The photo was re-read once because the first read was unclear.';
+
+interface ResultVisionAttempt {
+  outcome: ResultVisionOutcome;
+  /** True when the attempt produced an unreadable outcome for a
+   * reason a second model call might fix: the gate fired, or the
+   * reply was malformed. Provider/config/transport errors throw
+   * out of the attempt instead and are never retried here. */
+  retryable: boolean;
+}
+
+/** One model call + validate + ingest + gate. Never throws for a
+ * fumbled read: gate-fired and malformed replies both come back as
+ * the unreadable outcome (retryable); only provider/config errors
+ * propagate. */
+async function attemptResultVisionRead(
+  runVision: VisionRunner,
+  preparedPath: string,
+): Promise<ResultVisionAttempt> {
+  const raw = await runVision(preparedPath);
+  let model: { headings: string[]; rows: ResultVisionModelRow[] };
+  try {
+    model = parseResultVisionResponse(raw);
+  } catch (err) {
+    if (err instanceof VisionResponseError) {
+      // Malformed model output reads as an unreadable photo.
+      return {
+        outcome: { headings: [], rows: [], warnings: [VISION_UNREADABLE_MESSAGE], gate: 'unreadable', rawText: '' },
+        retryable: true,
+      };
+    }
+    throw err;
+  }
+  const ingested = ingestResultVisionRows(model.rows);
+  const assessment = assessResultVisionRead(
+    ingested.rows,
+    {
+      droppedEmpty: ingested.droppedEmpty,
+      titleEchoDropped: ingested.titleEchoDropped,
+      unreadableNumbers: ingested.unreadableNumbers,
+    },
+    model.headings,
+  );
+  if (assessment.gate === 'unreadable') {
+    return {
+      outcome: { headings: [], rows: [], warnings: assessment.warnings, gate: 'unreadable', rawText: '' },
+      retryable: true,
+    };
+  }
+  const rawText = (typeof raw === 'string' ? raw : JSON.stringify(raw)).slice(0, 20000);
+  return {
+    outcome: { headings: model.headings, rows: ingested.rows, warnings: assessment.warnings, rawText },
+    retryable: false,
+  };
+}
+
 /**
  * Run the full vision read for one result-sheet photo: prepare, call,
- * validate, ingest, gate. Failure taxonomy (mirrors the student-list
- * branch): provider/config/transport errors PROPAGATE (the upload is
- * marked 'failed' upstream — the photo is not blamed for a provider
- * error); a malformed model reply or a fired gate returns the
- * UNREADABLE outcome (zero rows + the exact retake message + the gate
- * flag), never junk rows.
+ * validate, ingest, gate — plus ONE retry when the first read comes
+ * back unreadable (gate fired or malformed reply). The retry uses the
+ * same prepared image and the same prompt/schema, lives ONLY in this
+ * result path (the shared runVisionModel and the student-list path
+ * are untouched), and adds at most one extra model call: provider /
+ * transport retries (3 attempts, backoff) stay inside runVisionModel
+ * and never stack beyond that. A retry that succeeds is used, with
+ * the retry marker in warnings; two failed reads return the
+ * unreadable outcome, also with the marker.
+ *
+ * Failure taxonomy (mirrors the student-list branch): provider/config/
+ * transport errors PROPAGATE (the upload is marked 'failed' upstream
+ * — the photo is not blamed for a provider error); a malformed model
+ * reply or a fired gate returns the UNREADABLE outcome (zero rows +
+ * the exact retake message + the gate flag), never junk rows.
  */
 export async function processResultVisionImage(
   filePath: string,
@@ -444,28 +665,13 @@ export async function processResultVisionImage(
     ? await deps.prepareVisionImage(filePath)
     : await prepareVisionImage(filePath);
   try {
-    const raw = await deps.runVision(vprep.path);
-    let model: { headings: string[]; rows: ResultVisionModelRow[] };
-    try {
-      model = parseResultVisionResponse(raw);
-    } catch (err) {
-      if (err instanceof VisionResponseError) {
-        // Malformed model output reads as an unreadable photo.
-        return { headings: [], rows: [], warnings: [VISION_UNREADABLE_MESSAGE], gate: 'unreadable', rawText: '' };
-      }
-      throw err;
-    }
-    const ingested = ingestResultVisionRows(model.rows);
-    const assessment = assessResultVisionRead(ingested.rows, {
-      droppedEmpty: ingested.droppedEmpty,
-      titleEchoDropped: ingested.titleEchoDropped,
-      unreadableNumbers: ingested.unreadableNumbers,
-    });
-    if (assessment.gate === 'unreadable') {
-      return { headings: [], rows: [], warnings: assessment.warnings, gate: 'unreadable', rawText: '' };
-    }
-    const rawText = (typeof raw === 'string' ? raw : JSON.stringify(raw)).slice(0, 20000);
-    return { headings: model.headings, rows: ingested.rows, warnings: assessment.warnings, rawText };
+    const first = await attemptResultVisionRead(deps.runVision, vprep.path);
+    if (!first.retryable) return first.outcome;
+    const second = await attemptResultVisionRead(deps.runVision, vprep.path);
+    return {
+      ...second.outcome,
+      warnings: [...second.outcome.warnings, VISION_GATE_RETRY_WARNING],
+    };
   } finally {
     await vprep.cleanup();
   }

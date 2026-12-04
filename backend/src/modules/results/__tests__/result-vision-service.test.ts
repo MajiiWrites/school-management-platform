@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as resultsSvc from '../service';
 import { VISION_UNREADABLE_MESSAGE, VISION_API_KEY_ENV } from '../../ocr/vision';
+import { VISION_GATE_RETRY_WARNING } from '../../ocr/resultVision';
 
 process.env.PHONE_ENC_KEY = process.env.PHONE_ENC_KEY ?? crypto.randomBytes(32).toString('base64');
 
@@ -310,5 +311,92 @@ describe('result-sheet vision branch', () => {
     );
     expect(runOcr).toHaveBeenCalledTimes(1);
     expect(up.engine).toBe('tesseract');
+  });
+
+  it('defect shape gates unreadable: rows with roll/total but no marks (one gate retry, then unreadable)', async () => {
+    const { db } = makeFakeDb();
+    await seedClass(db);
+    const runVision = vi.fn(async () => ({
+      headings: ['Roll No', 'Student Name', 'Father Name', 'English', 'Maths', 'Science', 'Total'],
+      rows: [
+        { roll_no: 1, student_name: 'Bilal Ahmed', father_name: 'Muhammad Ahmed', total_marks: 300 },
+        { roll_no: 2, student_name: 'Sana Tariq', father_name: 'Tariq Mehmood', total_marks: 300 },
+      ],
+    }));
+    const up = await resultsSvc.uploadResultSheet(
+      db,
+      SCHOOL,
+      'class-5',
+      { exam_name: 'Midterm', file_path: '/tmp/sheet.png' },
+      ADMIN,
+      { runVision, prepareVisionImage: stubPrep },
+    );
+    expect(runVision).toHaveBeenCalledTimes(2);
+    expect(up.engine).toBe('vision');
+    expect(up.rows).toEqual([]);
+    expect(up.warnings).toContain(VISION_UNREADABLE_MESSAGE);
+    expect(up.warnings).toContain(VISION_GATE_RETRY_WARNING);
+    const review = await resultsSvc.getSheetForReview(db, SCHOOL, up.result_sheet_id);
+    expect(review.gate).toBe('unreadable');
+    expect(review.rows).toEqual([]);
+  });
+
+  it('gate retry through the service: gated read then good read saves the good rows + marker', async () => {
+    const { db, tables } = makeFakeDb();
+    await seedClass(db);
+    await seedStudents(db);
+    const gated = {
+      headings: ['Roll No', 'Student Name', 'English', 'Total'],
+      rows: [{ roll_no: 1, student_name: 'Bilal Ahmed', total_marks: 300 }],
+    };
+    const runVision = vi.fn().mockResolvedValueOnce(gated).mockResolvedValueOnce(MODEL_RESPONSE);
+    const up = await resultsSvc.uploadResultSheet(
+      db,
+      SCHOOL,
+      'class-5',
+      { exam_name: 'Midterm', file_path: '/tmp/sheet.png' },
+      ADMIN,
+      { runVision, prepareVisionImage: stubPrep },
+    );
+    expect(runVision).toHaveBeenCalledTimes(2);
+    expect(up.rows).toHaveLength(2);
+    expect(up.warnings).toContain(VISION_GATE_RETRY_WARNING);
+    const sheetRow = (tables.resultSheet ?? [])[0]!;
+    expect((sheetRow.rowsJson as any).warnings).toContain(VISION_GATE_RETRY_WARNING);
+    const review = await resultsSvc.getSheetForReview(db, SCHOOL, up.result_sheet_id);
+    expect(review.gate).toBeUndefined();
+    expect((review.rows as any[])).toHaveLength(2);
+  });
+
+  it('subject ARRAY reply populates subject_marks + derived obtained, no retry needed', async () => {
+    const { db } = makeFakeDb();
+    await seedClass(db);
+    const runVision = vi.fn(async () => ({
+      headings: ['Roll No', 'Student Name', 'English', 'Maths', 'Total'],
+      rows: [
+        {
+          roll_no: 1,
+          student_name: 'Bilal Ahmed',
+          subject_marks: [
+            { subject: 'English', marks: 80 },
+            { subject: 'Maths', marks: 90 },
+          ],
+          total_marks: 200,
+        },
+      ],
+    }));
+    const up = await resultsSvc.uploadResultSheet(
+      db,
+      SCHOOL,
+      'class-5',
+      { exam_name: 'Midterm', file_path: '/tmp/sheet.png' },
+      ADMIN,
+      { runVision, prepareVisionImage: stubPrep },
+    );
+    expect(runVision).toHaveBeenCalledTimes(1);
+    expect(up.rows).toHaveLength(1);
+    expect(up.rows[0]?.subject_marks).toEqual({ English: 80, Maths: 90 });
+    expect(up.rows[0]?.obtained_marks).toBe(170);
+    expect(up.rows[0]?.percentage).toBe(85);
   });
 });

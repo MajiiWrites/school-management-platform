@@ -25,8 +25,11 @@ import {
   parseResultVisionResponse,
   ingestResultVisionRows,
   assessResultVisionRead,
+  headingsDeclareNumericColumns,
   runResultVisionModel,
   createResultVisionRunner,
+  processResultVisionImage,
+  VISION_GATE_RETRY_WARNING,
   VisionResponseError,
 } from '../resultVision.js';
 
@@ -345,6 +348,249 @@ test('runVisionModel defaults unchanged: one-arg call sends the student-list pro
         assert.ok(schemaProps.includes('phone'));
         assert.ok(!schemaProps.includes('subject_marks'));
         assert.equal(createVisionRunner(), runVisionModel);
+      } finally {
+        stub.restore();
+      }
+    } finally {
+      await unlink(file);
+    }
+  });
+});
+
+// --- 2026-12-04 fixes: subjects-as-array, all-null-marks gate, gate retry ---
+
+test('parse: subject_marks as ARRAY validates; OBJECT shape still accepted defensively', () => {
+  const arrayForm = parseResultVisionResponse({
+    headings: ['Name', 'English', 'Maths'],
+    rows: [
+      {
+        student_name: 'Ali',
+        subject_marks: [
+          { subject: 'English', marks: 80 },
+          { subject: 'Maths', marks: '90' },
+          { subject: 'Science', marks: null },
+        ],
+      },
+    ],
+  });
+  assert.deepEqual(arrayForm.rows[0]?.subject_marks, [
+    { subject: 'English', marks: 80 },
+    { subject: 'Maths', marks: '90' },
+    { subject: 'Science', marks: null },
+  ]);
+  const objectForm = parseResultVisionResponse({
+    rows: [{ student_name: 'Ali', subject_marks: { English: 80, Maths: 90 } }],
+  });
+  assert.deepEqual(objectForm.rows[0]?.subject_marks, { English: 80, Maths: 90 });
+});
+
+test('parse: malformed subject entries throw VisionResponseError', () => {
+  assert.throws(
+    () => parseResultVisionResponse({ rows: [{ student_name: 'Ali', subject_marks: [{ marks: 80 }] }] }),
+    VisionResponseError,
+  );
+  assert.throws(
+    () => parseResultVisionResponse({ rows: [{ student_name: 'Ali', subject_marks: 'nope' }] }),
+    VisionResponseError,
+  );
+});
+
+test('ingest: ARRAY subjects map to the object shape, obtained summed, empty array stays {}', () => {
+  const { rows } = ingestResultVisionRows([
+    {
+      student_name: 'Array Kid',
+      subject_marks: [
+        { subject: 'English', marks: 80 },
+        { subject: 'Maths', marks: '90' },
+        { subject: 'Science', marks: null },
+      ],
+      total_marks: 300,
+      confidence: 0.9,
+    },
+    { student_name: 'No Subjects', subject_marks: [], total_marks: 100, confidence: 0.9 },
+  ] as never);
+  assert.deepEqual(rows[0]?.subject_marks, { English: 80, Maths: 90 });
+  assert.equal(rows[0]?.obtained_marks, 170);
+  assert.equal(rows[0]?.percentage, 56.67);
+  assert.deepEqual(rows[1]?.subject_marks, {});
+  assert.equal(rows[1]?.obtained_marks, null);
+});
+
+test('ingest: duplicate subject labels in ARRAY keep the last entry', () => {
+  const { rows } = ingestResultVisionRows([
+    {
+      student_name: 'Dup',
+      subject_marks: [
+        { subject: 'English', marks: 10 },
+        { subject: 'English', marks: 42 },
+      ],
+      total_marks: 100,
+    },
+  ] as never);
+  assert.deepEqual(rows[0]?.subject_marks, { English: 42 });
+});
+
+test('gate: all-null-marks read on a subject-column sheet gates unreadable (live defect shape)', () => {
+  const headings = ['Roll No', 'Student Name', 'Father Name', 'English', 'Maths', 'Science', 'Total'];
+  const ingested = ingestResultVisionRows([
+    { roll_no: 1, student_name: 'Bilal Ahmed', father_name: 'Muhammad Ahmed', total_marks: 300, confidence: 0.9 },
+    { roll_no: 2, student_name: 'Sana Tariq', father_name: 'Tariq Mehmood', total_marks: 300, confidence: 0.9 },
+    { roll_no: 3, student_name: 'Usman Ghani', father_name: 'Abdul Ghani', total_marks: 300, confidence: 0.9 },
+  ] as never);
+  assert.equal(ingested.rows.length, 3);
+  const assessment = assessResultVisionRead(
+    ingested.rows,
+    { droppedEmpty: 0, titleEchoDropped: 0, unreadableNumbers: 0 },
+    headings,
+  );
+  assert.equal(assessment.gate, 'unreadable');
+  assert.ok(assessment.warnings.includes(VISION_UNREADABLE_MESSAGE));
+});
+
+test('gate: Urdu numeric headings declare numeric columns; identity-only headings do not', () => {
+  assert.equal(headingsDeclareNumericColumns(['رول نمبر', 'نام', 'حاصل کردہ', 'کل']), true);
+  assert.equal(headingsDeclareNumericColumns(['رول نمبر', 'نام', 'والد']), false);
+  assert.equal(headingsDeclareNumericColumns(['Roll No', 'Student Name', 'Father Name']), false);
+  assert.equal(headingsDeclareNumericColumns(['Roll No', 'Student Name', 'English', 'Total']), true);
+  assert.equal(headingsDeclareNumericColumns([]), false);
+});
+
+test('gate: mixed reply keeps the blank-marks row with low confidence + warning', () => {
+  const headings = ['Roll No', 'Student Name', 'Obtained Marks', 'Total Marks'];
+  const modelRows = [
+    { roll_no: 1, student_name: 'Pop One', obtained_marks: 432, total_marks: 500, confidence: 0.95 },
+    { roll_no: 2, student_name: 'Pop Two', obtained_marks: 389, total_marks: 500, confidence: 0.95 },
+    { roll_no: 3, student_name: 'Pop Three', obtained_marks: 356, total_marks: 500, confidence: 0.95 },
+    { roll_no: 4, student_name: 'Pop Four', obtained_marks: 301, total_marks: 500, confidence: 0.95 },
+    { roll_no: 5, student_name: 'Pop Five', obtained_marks: 445, total_marks: 500, confidence: 0.95 },
+    { roll_no: 6, student_name: 'Pop Six', obtained_marks: 478, total_marks: 500, confidence: 0.95 },
+    { roll_no: 7, student_name: 'Absent Kid', father_name: 'Some Dad', total_marks: 500, confidence: 0.9 },
+  ] as never;
+  const ingested = ingestResultVisionRows(modelRows);
+  assert.equal(ingested.rows.length, 7);
+  const blank = ingested.rows.find((r) => r.student_name === 'Absent Kid')!;
+  assert.equal(blank.obtained_marks, null);
+  assert.ok(blank.confidence.obtained_marks < 0.7);
+  const assessment = assessResultVisionRead(
+    ingested.rows,
+    { droppedEmpty: ingested.droppedEmpty, titleEchoDropped: ingested.titleEchoDropped, unreadableNumbers: ingested.unreadableNumbers },
+    headings,
+  );
+  assert.equal(assessment.gate, 'ok');
+  assert.ok(assessment.warnings.some((w) => w.includes('no marks at all')));
+  assert.ok(assessment.warnings.some((w) => w.includes('low confidence')));
+});
+
+test('gate: name-only rows without numeric headings pass with warnings (conservative gate)', () => {
+  const ingested = ingestResultVisionRows([
+    { student_name: 'Only Names One' },
+    { student_name: 'Only Names Two' },
+  ] as never);
+  const assessment = assessResultVisionRead(
+    ingested.rows,
+    { droppedEmpty: 0, titleEchoDropped: 0, unreadableNumbers: 0 },
+    ['Student Name'],
+  );
+  assert.equal(assessment.gate, 'ok');
+});
+
+test('schema: responseSchema declares subject_marks as an ARRAY of {subject, marks}', async () => {
+  await withEnv({ [VISION_API_KEY_ENV]: FAKE_KEY, [VISION_MODEL_ENV]: undefined }, async () => {
+    const file = await tempImage();
+    try {
+      const model = sampleModelResponse();
+      const stub = stubFetch([
+        jsonResponse(200, { candidates: [{ content: { parts: [{ text: JSON.stringify(model) }] } }] }),
+      ]);
+      try {
+        await runResultVisionModel(file);
+        const body = JSON.parse(String(stub.calls[0]!.init.body));
+        assert.match(body.contents[0].parts[0].text, /ARRAY of \{subject, marks\}/);
+        const subjectMarks = body.generationConfig.responseSchema.properties.rows.items.properties.subject_marks;
+        assert.equal(subjectMarks.type, 'ARRAY');
+        assert.deepEqual(Object.keys(subjectMarks.items.properties), ['subject', 'marks']);
+      } finally {
+        stub.restore();
+      }
+    } finally {
+      await unlink(file);
+    }
+  });
+});
+
+const stubPrep = async (filePath: string) => ({ path: filePath, applied: [], skipped: true, cleanup: async () => {} });
+
+test('retry: gated read then good read uses the good rows, one extra call, marker recorded', async () => {
+  const gated = {
+    headings: ['Roll No', 'Student Name', 'English', 'Total'],
+    rows: [
+      { roll_no: 1, student_name: 'Bilal Ahmed', total_marks: 300 },
+      { roll_no: 2, student_name: 'Sana Tariq', total_marks: 300 },
+    ],
+  };
+  let calls = 0;
+  const runVision = async () => {
+    calls += 1;
+    return calls === 1 ? gated : sampleModelResponse();
+  };
+  const out = await processResultVisionImage('/tmp/sheet.png', {
+    runVision: runVision as never,
+    prepareVisionImage: stubPrep as never,
+  });
+  assert.equal(calls, 2);
+  assert.equal(out.rows.length, 7);
+  assert.equal(out.gate, undefined);
+  assert.ok(out.warnings.includes(VISION_GATE_RETRY_WARNING));
+});
+
+test('retry: two gated reads return unreadable with the marker, exactly two calls', async () => {
+  let calls = 0;
+  const runVision = async () => {
+    calls += 1;
+    return { headings: [], rows: [] };
+  };
+  const out = await processResultVisionImage('/tmp/sheet.png', {
+    runVision: runVision as never,
+    prepareVisionImage: stubPrep as never,
+  });
+  assert.equal(calls, 2);
+  assert.deepEqual(out.rows, []);
+  assert.equal(out.gate, 'unreadable');
+  assert.ok(out.warnings.includes(VISION_UNREADABLE_MESSAGE));
+  assert.ok(out.warnings.includes(VISION_GATE_RETRY_WARNING));
+});
+
+test('retry: malformed first reply then good read uses the good rows', async () => {
+  let calls = 0;
+  const runVision = async () => {
+    calls += 1;
+    return calls === 1 ? 'not json at all' : sampleModelResponse();
+  };
+  const out = await processResultVisionImage('/tmp/sheet.png', {
+    runVision: runVision as never,
+    prepareVisionImage: stubPrep as never,
+  });
+  assert.equal(calls, 2);
+  assert.equal(out.rows.length, 7);
+  assert.ok(out.warnings.includes(VISION_GATE_RETRY_WARNING));
+});
+
+test('retry: provider 429 then good consumes no gate retry (two fetch calls total)', async () => {
+  await withEnv({ [VISION_API_KEY_ENV]: FAKE_KEY, [VISION_MODEL_ENV]: undefined }, async () => {
+    const file = await tempImage();
+    try {
+      const stub = stubFetch([
+        jsonResponse(429, { error: { message: 'high demand' } }),
+        jsonResponse(200, { candidates: [{ content: { parts: [{ text: JSON.stringify(sampleModelResponse()) }] } }] }),
+      ]);
+      try {
+        const out = await processResultVisionImage(file, {
+          runVision: runResultVisionModel,
+          prepareVisionImage: (async () => ({ path: file, applied: [], skipped: true, cleanup: async () => {} })) as never,
+        });
+        assert.equal(stub.calls.length, 2);
+        assert.equal(out.rows.length, 7);
+        assert.ok(!out.warnings.includes(VISION_GATE_RETRY_WARNING));
       } finally {
         stub.restore();
       }
