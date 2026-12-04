@@ -221,10 +221,17 @@ test('gate: zero rows, symbol-only, and fragment majorities gate unreadable', ()
 });
 
 test('gate: good rows pass with warnings for echoes, unreadable cells, low confidence', () => {
+  // NOTE (2026-12-04 headings-independent gate): the blank-marks row
+  // must stay a MINORITY here. With only two surviving rows and one
+  // blank, the >= 50% no-result-content rule correctly gates — that
+  // boundary is covered by the empty-headings degraded test. A third
+  // good row keeps this fixture an unambiguous passing read, so the
+  // warnings below are exercised on the 'ok' path.
   const ingested = ingestResultVisionRows([
     { student_name: 'Result Sheet' },
     { student_name: 'Good One', obtained_marks: '??', total_marks: 100, confidence: 0.5 },
     { student_name: 'Good Two', obtained_marks: 50, total_marks: 100, confidence: 0.95 },
+    { student_name: 'Good Three', obtained_marks: 75, total_marks: 100, confidence: 0.95 },
   ] as never);
   const assessment = assessResultVisionRead(ingested.rows, {
     droppedEmpty: ingested.droppedEmpty,
@@ -481,7 +488,13 @@ test('gate: mixed reply keeps the blank-marks row with low confidence + warning'
   assert.ok(assessment.warnings.some((w) => w.includes('low confidence')));
 });
 
-test('gate: name-only rows without numeric headings pass with warnings (conservative gate)', () => {
+test('gate: name-only rows gate unreadable even with identity-only headings (no usable result read)', () => {
+  // Justification (2026-12-04 headings-independent fix): in the
+  // RESULTS flow a read of name-only rows carries no result data at
+  // all — it is a degraded read, not a conservative pass. The old
+  // expectation (pass with warnings) let such rows reach review with
+  // every mark null. Gating fires the one gate-retry, and only a
+  // second degraded read reaches the user as unreadable.
   const ingested = ingestResultVisionRows([
     { student_name: 'Only Names One' },
     { student_name: 'Only Names Two' },
@@ -491,7 +504,44 @@ test('gate: name-only rows without numeric headings pass with warnings (conserva
     { droppedEmpty: 0, titleEchoDropped: 0, unreadableNumbers: 0 },
     ['Student Name'],
   );
+  assert.equal(assessment.gate, 'unreadable');
+  assert.ok(assessment.warnings.includes(VISION_UNREADABLE_MESSAGE));
+});
+
+test('gate: empty headings + all rows null marks gates unreadable (live run-1 shape)', () => {
+  // Live 2026-12-04 run 1: the model returned headings [] and 7 rows
+  // with names/fathers/rolls/total exact but obtained, percentage,
+  // grade, and position all null — and the old headings-conditioned
+  // rule let it through to review with gate null.
+  const ingested = ingestResultVisionRows([
+    { roll_no: 1, student_name: 'Bilal Ahmed', father_name: 'Muhammad Ahmed', total_marks: 500, confidence: 0.9 },
+    { roll_no: 2, student_name: 'Sana Tariq', father_name: 'Tariq Mehmood', total_marks: 500, confidence: 0.9 },
+    { roll_no: 3, student_name: 'Usman Ghani', father_name: 'Abdul Ghani', total_marks: 500, confidence: 0.9 },
+    { roll_no: 4, student_name: 'Ayesha Khan', father_name: 'Imran Khan', total_marks: 500, confidence: 0.9 },
+    { roll_no: 5, student_name: 'Hassan Ali', father_name: 'Ali Nawaz', total_marks: 500, confidence: 0.9 },
+    { roll_no: 6, student_name: 'Fatima Zahra', father_name: 'Zahid Hussain', total_marks: 500, confidence: 0.9 },
+    { roll_no: 7, student_name: 'Omar Farooq', father_name: 'Farooq Ahmed', total_marks: 500, confidence: 0.9 },
+  ] as never);
+  assert.equal(ingested.rows.length, 7);
+  assert.ok(ingested.rows.every((r) => r.obtained_marks === null && r.percentage === null && r.grade === null && r.position === null));
+  const assessment = assessResultVisionRead(
+    ingested.rows,
+    { droppedEmpty: 0, titleEchoDropped: 0, unreadableNumbers: 0 },
+    [],
+  );
+  assert.equal(assessment.gate, 'unreadable');
+  assert.ok(assessment.warnings.includes(VISION_UNREADABLE_MESSAGE));
+});
+
+test('gate: empty headings + populated rows pass (headings are not required for a good read)', () => {
+  const ingested = ingestResultVisionRows(sampleModelResponse().rows as never);
+  const assessment = assessResultVisionRead(
+    ingested.rows,
+    { droppedEmpty: 0, titleEchoDropped: 0, unreadableNumbers: 0 },
+    [],
+  );
   assert.equal(assessment.gate, 'ok');
+  assert.equal(ingested.rows.length, 7);
 });
 
 test('schema: responseSchema declares subject_marks as an ARRAY of {subject, marks}', async () => {
@@ -532,6 +582,32 @@ test('retry: gated read then good read uses the good rows, one extra call, marke
   const runVision = async () => {
     calls += 1;
     return calls === 1 ? gated : sampleModelResponse();
+  };
+  const out = await processResultVisionImage('/tmp/sheet.png', {
+    runVision: runVision as never,
+    prepareVisionImage: stubPrep as never,
+  });
+  assert.equal(calls, 2);
+  assert.equal(out.rows.length, 7);
+  assert.equal(out.gate, undefined);
+  assert.ok(out.warnings.includes(VISION_GATE_RETRY_WARNING));
+});
+
+test('retry: empty-headings degraded read then good read uses the good rows (live run-1 shape)', async () => {
+  // The gate now fires regardless of headings, so the one gate-retry
+  // engages for the degraded empty-headings read too — exactly the
+  // live run-1 case, where no retry fired at all.
+  const degraded = {
+    headings: [],
+    rows: [
+      { roll_no: 1, student_name: 'Bilal Ahmed', father_name: 'Muhammad Ahmed', total_marks: 500 },
+      { roll_no: 2, student_name: 'Sana Tariq', father_name: 'Tariq Mehmood', total_marks: 500 },
+    ],
+  };
+  let calls = 0;
+  const runVision = async () => {
+    calls += 1;
+    return calls === 1 ? degraded : sampleModelResponse();
   };
   const out = await processResultVisionImage('/tmp/sheet.png', {
     runVision: runVision as never,

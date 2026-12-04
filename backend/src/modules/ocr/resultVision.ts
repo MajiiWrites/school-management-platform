@@ -411,9 +411,11 @@ const URDU_NUMERIC_WORDS = new Set(['حاصل', 'کردہ', 'کل', 'کُل', '�
  * True when the sheet's headings declare at least one numeric or
  * subject column: a heading carrying a numeric hint word (English or
  * Urdu), or any heading that is not purely identity/title vocabulary
- * (a subject name). Empty headings declare nothing — the rule is
- * strictly headings-conditioned, so a reply with no headings is
- * never gated by this rule (it surfaces via warnings instead).
+ * (a subject name). Retained as an exported diagnostic helper; it is
+ * NO LONGER a gate condition — since the 2026-12-04 fix the
+ * all-null-marks gate fires regardless of headings, because the model
+ * does not reliably return them (live run 1: headings [], every row's
+ * marks null, and the old headings-conditioned rule let it through).
  */
 export function headingsDeclareNumericColumns(headings: string[]): boolean {
   return headings.some((h) => {
@@ -430,19 +432,26 @@ export function headingsDeclareNumericColumns(headings: string[]): boolean {
  * Garbage gate (result vision path only). Fires ONLY on obvious
  * garbage: zero rows, >= 50% of rows with symbol-only names (no
  * letters at all), >= 50% of rows with fragment names (<= 2
- * letters), or — the 2026-12-04 silent-loss fix — >= 50% of rows
- * with NO result content at all on a sheet whose headings declare
- * numeric/subject columns (or whose rows demonstrably carry totals).
- * Anything else passes with warnings — a real sheet with a few
- * unreadable cells must still reach review, and a single
- * legitimately blank row (e.g. an absent student) on an otherwise
- * populated sheet is kept, with low confidence and a warning.
+ * letters), or — the 2026-12-04 silent-loss fix, made
+ * headings-independent the same day — >= 50% of rows with NO result
+ * content at all, REGARDLESS of whether the model returned headings:
+ * the live run 1 proved the model does not reliably return headings
+ * (headings [], every row's marks null), so conditioning this rule on
+ * headings let a degraded read through to review. Anything else
+ * passes with warnings — a real sheet with a few unreadable cells
+ * must still reach review, and a single legitimately blank row (e.g.
+ * an absent student) on an otherwise populated sheet is kept, with
+ * low confidence and a warning.
+ *
+ * `headings` is accepted for call-site compatibility and is NOT
+ * consulted by the gate.
  */
 export function assessResultVisionRead(
   rows: ParsedResultRow[],
   stats: { droppedEmpty: number; titleEchoDropped: number; unreadableNumbers: number },
   headings: string[] = [],
 ): ResultVisionAssessment {
+  void headings;
   const warnings: string[] = [];
   if (rows.length === 0) {
     return { gate: 'unreadable', warnings: [VISION_UNREADABLE_MESSAGE] };
@@ -455,7 +464,7 @@ export function assessResultVisionRead(
     return { gate: 'unreadable', warnings };
   }
   const emptyContent = rows.filter((r) => !rowHasResultContent(r)).length;
-  if (emptyContent / rows.length >= 0.5 && headingsDeclareNumericColumns(headings)) {
+  if (emptyContent / rows.length >= 0.5) {
     warnings.push(VISION_UNREADABLE_MESSAGE);
     warnings.push(
       `${emptyContent} of ${rows.length} rows have no marks at all — the read looks incomplete.`,
