@@ -1,0 +1,355 @@
+// Result-sheet vision tests (2026-12-04). The provider HTTP layer is
+// STUBBED — no real key, no real network, no real photo. The fake key
+// below is test-only and must never be treated as a credential.
+// Covers: strict-JSON parsing, ingestion (verbatim names, subject
+// columns, unreadable numbers, title-echo drops), the garbage gate,
+// and the shared HTTP layer (generalised runVisionModel) for the
+// result-sheet prompt/schema.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { writeFile, unlink } from 'node:fs/promises';
+import {
+  runVisionModel,
+  createVisionRunner,
+  VisionConfigError,
+  VisionProviderError,
+  VISION_API_KEY_ENV,
+  VISION_MODEL_ENV,
+  VISION_DEFAULT_MODEL,
+  VISION_UNREADABLE_MESSAGE,
+} from '../vision.js';
+import {
+  parseResultVisionResponse,
+  ingestResultVisionRows,
+  assessResultVisionRead,
+  runResultVisionModel,
+  createResultVisionRunner,
+  VisionResponseError,
+} from '../resultVision.js';
+
+const FAKE_KEY = 'test-only-fake-key';
+
+async function tempImage(): Promise<string> {
+  const p = join(tmpdir(), `smp-result-vision-${randomUUID()}.jpg`);
+  await writeFile(p, randomBytes(64));
+  return p;
+}
+
+type StubResponse = {
+  ok: boolean;
+  status: number;
+  headers: { get: (name: string) => string | null };
+  text: () => Promise<string>;
+};
+
+function stubFetch(responses: StubResponse[]) {
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    calls.push({ url, init: init ?? {} });
+    const next = responses.shift();
+    assert.ok(next, 'unexpected extra fetch call');
+    return next as unknown as Response;
+  }) as typeof fetch;
+  return {
+    calls,
+    restore: () => {
+      globalThis.fetch = original;
+    },
+  };
+}
+
+function jsonResponse(status: number, body: unknown): StubResponse {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: () => null },
+    text: async () => JSON.stringify(body),
+  };
+}
+
+function withEnv(env: Record<string, string | undefined>, fn: () => Promise<void>): Promise<void> {
+  const saved: Record<string, string | undefined> = {};
+  for (const key of Object.keys(env)) {
+    saved[key] = process.env[key];
+    if (env[key] === undefined) delete process.env[key];
+    else process.env[key] = env[key];
+  }
+  return fn().finally(() => {
+    for (const key of Object.keys(env)) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  });
+}
+
+/** The 7-row sample sheet (typed, clean): headings + rows as printed. */
+function sampleModelResponse() {
+  return {
+    headings: ['Roll No', 'Student Name', 'Father Name', 'Obtained Marks', 'Total Marks', 'Percentage', 'Grade', 'Position'],
+    rows: [
+      { roll_no: 1, student_name: 'Bilal Ahmed', father_name: 'Muhammad Ahmed', obtained_marks: 432, total_marks: 500, percentage: 86.4, grade: 'A', position: 3, confidence: 0.95 },
+      { roll_no: 2, student_name: 'Sana Tariq', father_name: 'Tariq Mehmood', obtained_marks: 389, total_marks: 500, percentage: 77.8, grade: 'B', position: 5, confidence: 0.95 },
+      { roll_no: 3, student_name: 'Usman Ghani', father_name: 'Abdul Ghani', obtained_marks: 356, total_marks: 500, percentage: 71.2, grade: 'B', position: 6, confidence: 0.95 },
+      { roll_no: 4, student_name: 'Ayesha Khan', father_name: 'Imran Khan', obtained_marks: 301, total_marks: 500, percentage: 60.2, grade: 'C', position: 7, confidence: 0.95 },
+      { roll_no: 5, student_name: 'Hassan Ali', father_name: 'Ali Nawaz', obtained_marks: 445, total_marks: 500, percentage: 89.0, grade: 'A', position: 2, confidence: 0.95 },
+      { roll_no: 6, student_name: 'Fatima Zahra', father_name: 'Zahid Hussain', obtained_marks: 478, total_marks: 500, percentage: 95.6, grade: 'A+', position: 1, confidence: 0.95 },
+      { roll_no: 7, student_name: 'Omar Farooq', father_name: 'Farooq Ahmed', obtained_marks: 412, total_marks: 500, percentage: 82.4, grade: 'A', position: 4, confidence: 0.95 },
+    ],
+  };
+}
+
+test('parse: sample sheet incl. headings validates', () => {
+  const out = parseResultVisionResponse(sampleModelResponse());
+  assert.equal(out.rows.length, 7);
+  assert.deepEqual(out.headings.slice(0, 3), ['Roll No', 'Student Name', 'Father Name']);
+  assert.equal(out.rows[5]?.student_name, 'Fatima Zahra');
+  assert.equal(out.rows[5]?.percentage, 95.6);
+});
+
+test('parse: subject columns validate; unknown keys stripped', () => {
+  const out = parseResultVisionResponse({
+    headings: ['Name', 'English', 'Maths'],
+    rows: [{ student_name: 'Ali', subject_marks: { English: 80, Maths: 90 }, chatter: 'ignore me' }],
+  });
+  assert.deepEqual(out.rows[0]?.subject_marks, { English: 80, Maths: 90 });
+  assert.equal((out.rows[0] as Record<string, unknown>).chatter, undefined);
+});
+
+test('parse: malformed JSON and wrong shapes throw VisionResponseError', () => {
+  assert.throws(() => parseResultVisionResponse('not json at all'), VisionResponseError);
+  assert.throws(() => parseResultVisionResponse({ rows: 'nope' }), VisionResponseError);
+  assert.throws(() => parseResultVisionResponse({ rows: [{ obtained_marks: 10 }] }), VisionResponseError);
+  assert.deepEqual(parseResultVisionResponse({ rows: [] }), { headings: [], rows: [] });
+});
+
+test('ingest: sample rows verbatim, percentages kept as printed', () => {
+  const { rows, droppedEmpty, titleEchoDropped } = ingestResultVisionRows(sampleModelResponse().rows as never);
+  assert.equal(rows.length, 7);
+  assert.equal(droppedEmpty, 0);
+  assert.equal(titleEchoDropped, 0);
+  const fatima = rows.find((r) => r.student_name === 'Fatima Zahra')!;
+  assert.equal(fatima.father_name, 'Zahid Hussain');
+  assert.equal(fatima.obtained_marks, 478);
+  assert.equal(fatima.total_marks, 500);
+  assert.equal(fatima.percentage, 95.6);
+  assert.equal(fatima.grade, 'A+');
+  assert.equal(fatima.position, 1);
+  assert.deepEqual(fatima.flags, []);
+  // A printed percentage is never recomputed: 432/500 = 86.4 either way,
+  // so prove it with a deliberately inconsistent print instead.
+  const { rows: odd } = ingestResultVisionRows([
+    { student_name: 'Odd One', obtained_marks: 100, total_marks: 500, percentage: 42.5, confidence: 0.9 },
+  ] as never);
+  assert.equal(odd[0]?.percentage, 42.5);
+});
+
+test('ingest: numeric strings coerce, unreadable numbers become null, subject sums derive obtained', () => {
+  const { rows, unreadableNumbers } = ingestResultVisionRows([
+    { student_name: 'Quoted', obtained_marks: '432', total_marks: '500', percentage: '86.4', confidence: 0.9 },
+    { student_name: 'Absent Mark', obtained_marks: 'AB', total_marks: 500, confidence: 0.9 },
+    { student_name: 'Subjects Only', subject_marks: { English: 80, Maths: 90 }, total_marks: 200, confidence: 0.9 },
+  ] as never);
+  assert.equal(rows[0]?.obtained_marks, 432);
+  assert.equal(rows[0]?.percentage, 86.4);
+  assert.equal(rows[1]?.obtained_marks, null);
+  assert.equal(rows[1]?.total_marks, 500);
+  assert.ok(unreadableNumbers >= 1);
+  assert.equal(rows[2]?.obtained_marks, 170);
+  assert.deepEqual(rows[2]?.subject_marks, { English: 80, Maths: 90 });
+});
+
+test('ingest: title-echo and empty-name rows are dropped and counted', () => {
+  const { rows, titleEchoDropped, droppedEmpty } = ingestResultVisionRows([
+    { student_name: 'Result Sheet', confidence: 0.9 },
+    { student_name: 'Monthly Test December 2026', confidence: 0.9 },
+    { student_name: '   ', confidence: 0.9 },
+    { student_name: 'Real Student', obtained_marks: 10, total_marks: 100, confidence: 0.9 },
+  ] as never);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.student_name, 'Real Student');
+  assert.equal(titleEchoDropped, 2);
+  assert.equal(droppedEmpty, 1);
+});
+
+test('ingest: a heading-named row WITH marks is kept (echo rule needs no content)', () => {
+  const { rows } = ingestResultVisionRows([
+    { student_name: 'Test', obtained_marks: 50, total_marks: 100, confidence: 0.9 },
+  ] as never);
+  assert.equal(rows.length, 1);
+});
+
+test('ingest: grade letters verbatim, per-field confidence expands', () => {
+  const { rows } = ingestResultVisionRows([
+    { student_name: 'Low One', obtained_marks: 10, total_marks: 100, grade: 'b+', confidence: 0.4 },
+    { student_name: 'Mixed', obtained_marks: 10, total_marks: 100, confidence: { obtained_marks: 0.2, student_name: 0.95 } },
+  ] as never);
+  assert.equal(rows[0]?.grade, 'B+');
+  assert.equal(rows[0]?.confidence.obtained_marks, 0.4);
+  assert.equal(rows[1]?.confidence.obtained_marks, 0.2);
+  assert.equal(rows[1]?.confidence.student_name, 0.95);
+});
+
+test('gate: zero rows, symbol-only, and fragment majorities gate unreadable', () => {
+  const zero = assessResultVisionRead([], { droppedEmpty: 0, titleEchoDropped: 0, unreadableNumbers: 0 });
+  assert.equal(zero.gate, 'unreadable');
+  assert.deepEqual(zero.warnings, [VISION_UNREADABLE_MESSAGE]);
+
+  const symbols = assessResultVisionRead(
+    ingestResultVisionRows([
+      { student_name: '!!!', obtained_marks: 1, total_marks: 2 },
+      { student_name: '???', obtained_marks: 1, total_marks: 2 },
+    ] as never).rows,
+    { droppedEmpty: 0, titleEchoDropped: 0, unreadableNumbers: 0 },
+  );
+  assert.equal(symbols.gate, 'unreadable');
+
+  const fragments = assessResultVisionRead(
+    ingestResultVisionRows([
+      { student_name: 'Re', obtained_marks: 1, total_marks: 2 },
+      { student_name: 'Mo', obtained_marks: 1, total_marks: 2 },
+    ] as never).rows,
+    { droppedEmpty: 0, titleEchoDropped: 0, unreadableNumbers: 0 },
+  );
+  assert.equal(fragments.gate, 'unreadable');
+});
+
+test('gate: good rows pass with warnings for echoes, unreadable cells, low confidence', () => {
+  const ingested = ingestResultVisionRows([
+    { student_name: 'Result Sheet' },
+    { student_name: 'Good One', obtained_marks: '??', total_marks: 100, confidence: 0.5 },
+    { student_name: 'Good Two', obtained_marks: 50, total_marks: 100, confidence: 0.95 },
+  ] as never);
+  const assessment = assessResultVisionRead(ingested.rows, {
+    droppedEmpty: ingested.droppedEmpty,
+    titleEchoDropped: ingested.titleEchoDropped,
+    unreadableNumbers: ingested.unreadableNumbers,
+  });
+  assert.equal(assessment.gate, 'ok');
+  assert.ok(assessment.warnings.some((w) => w.includes('title/header')));
+  assert.ok(assessment.warnings.some((w) => w.includes('could not be read clearly')));
+  assert.ok(assessment.warnings.some((w) => w.includes('low confidence')));
+});
+
+test('runResultVisionModel: no key -> VisionConfigError, no call', async () => {
+  await withEnv({ [VISION_API_KEY_ENV]: undefined }, async () => {
+    const file = await tempImage();
+    try {
+      const stub = stubFetch([]);
+      try {
+        await assert.rejects(runResultVisionModel(file), VisionConfigError);
+        assert.equal(stub.calls.length, 0);
+      } finally {
+        stub.restore();
+      }
+    } finally {
+      await unlink(file);
+    }
+  });
+});
+
+test('runResultVisionModel: success uses result prompt/schema, default model, header-only key', async () => {
+  await withEnv({ [VISION_API_KEY_ENV]: FAKE_KEY, [VISION_MODEL_ENV]: undefined }, async () => {
+    const file = await tempImage();
+    try {
+      const model = sampleModelResponse();
+      const stub = stubFetch([
+        jsonResponse(200, { candidates: [{ content: { parts: [{ text: JSON.stringify(model) }] } }] }),
+      ]);
+      try {
+        const out = await runResultVisionModel(file);
+        assert.deepEqual(out, model);
+        assert.equal(stub.calls.length, 1);
+        const call = stub.calls[0]!;
+        assert.ok(call.url.includes(VISION_DEFAULT_MODEL), `URL uses default model: ${call.url}`);
+        const headers = call.init.headers as Record<string, string>;
+        assert.equal(headers['x-goog-api-key'], FAKE_KEY);
+        const body = JSON.parse(String(call.init.body));
+        assert.match(body.contents[0].parts[0].text, /result sheet/i);
+        assert.match(body.contents[0].parts[0].text, /subject_marks/);
+        const schemaProps = Object.keys(body.generationConfig.responseSchema.properties.rows.items.properties);
+        assert.ok(schemaProps.includes('subject_marks'));
+        assert.ok(schemaProps.includes('percentage'));
+      } finally {
+        stub.restore();
+      }
+    } finally {
+      await unlink(file);
+    }
+  });
+});
+
+test('runResultVisionModel: malformed model text returned raw; 429 retried; 404 throws', async () => {
+  await withEnv({ [VISION_API_KEY_ENV]: FAKE_KEY, [VISION_MODEL_ENV]: undefined }, async () => {
+    const file = await tempImage();
+    try {
+      const stub = stubFetch([
+        jsonResponse(200, { candidates: [{ content: { parts: [{ text: 'not json at all' }] } }] }),
+      ]);
+      try {
+        assert.equal(await runResultVisionModel(file), 'not json at all');
+      } finally {
+        stub.restore();
+      }
+
+      const retry = stubFetch([
+        jsonResponse(429, { error: { message: 'high demand' } }),
+        jsonResponse(429, { error: { message: 'high demand' } }),
+        jsonResponse(429, { error: { message: 'high demand' } }),
+      ]);
+      try {
+        await assert.rejects(runResultVisionModel(file), VisionProviderError);
+        assert.equal(retry.calls.length, 3);
+      } finally {
+        retry.restore();
+      }
+
+      const notFound = stubFetch([jsonResponse(404, { error: { message: 'model not found' } })]);
+      try {
+        await assert.rejects(runResultVisionModel(file), VisionProviderError);
+        assert.equal(notFound.calls.length, 1);
+      } finally {
+        notFound.restore();
+      }
+    } finally {
+      await unlink(file);
+    }
+  });
+});
+
+test('createResultVisionRunner: undefined without a key, the runner with one', async () => {
+  await withEnv({ [VISION_API_KEY_ENV]: undefined }, async () => {
+    assert.equal(createResultVisionRunner(), undefined);
+  });
+  await withEnv({ [VISION_API_KEY_ENV]: FAKE_KEY }, async () => {
+    assert.equal(createResultVisionRunner(), runResultVisionModel);
+  });
+});
+
+test('runVisionModel defaults unchanged: one-arg call sends the student-list prompt/schema', async () => {
+  await withEnv({ [VISION_API_KEY_ENV]: FAKE_KEY, [VISION_MODEL_ENV]: undefined }, async () => {
+    const file = await tempImage();
+    try {
+      const modelRows = { rows: [{ name: 'Ghaus Bux', phone: '03012345678' }] };
+      const stub = stubFetch([
+        jsonResponse(200, { candidates: [{ content: { parts: [{ text: JSON.stringify(modelRows) }] } }] }),
+      ]);
+      try {
+        assert.deepEqual(await runVisionModel(file), modelRows);
+        const body = JSON.parse(String(stub.calls[0]!.init.body));
+        assert.match(body.contents[0].parts[0].text, /student list/i);
+        const schemaProps = Object.keys(body.generationConfig.responseSchema.properties.rows.items.properties);
+        assert.ok(schemaProps.includes('phone'));
+        assert.ok(!schemaProps.includes('subject_marks'));
+        assert.equal(createVisionRunner(), runVisionModel);
+      } finally {
+        stub.restore();
+      }
+    } finally {
+      await unlink(file);
+    }
+  });
+});

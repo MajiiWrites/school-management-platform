@@ -256,7 +256,10 @@ function parseFreeLine(line: string): ParsedResultRow | null {
   return row;
 }
 
-function finalize(rows: ParsedResultRow[], warnings: string[]): ParsedResultSheet {
+/** Flags + derivations shared by BOTH parsers: the Tesseract text parser
+ * above and the vision-JSON ingestion (resultVision.ts). Exported so the
+ * two paths can never drift apart. */
+export function finalize(rows: ParsedResultRow[], warnings: string[]): ParsedResultSheet {
   const seenRolls = new Set<number>();
   for (const row of rows) {
     if (row.roll_no === null) row.flags.push('missing_roll');

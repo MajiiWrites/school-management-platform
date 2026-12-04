@@ -25,6 +25,12 @@ import { paginatedResponse, parsePagination } from '../../lib/pagination';
 import { normalizeName } from '../../lib/crypto';
 import { runOcr } from '../ocr/ocr-engine';
 import { parseResultSheet, type ParsedResultRow } from '../ocr/resultSheets';
+import {
+  createResultVisionRunner,
+  processResultVisionImage,
+  type VisionRunner,
+} from '../ocr/resultVision';
+import type { PreprocessResult } from '../ocr/ocr-engine';
 import { exportPdf, exportXlsx } from '../reports/service';
 import { validateExamType } from '../exams/service';
 import { refreshAwardsForExam } from '../scholarships/service';
@@ -342,7 +348,16 @@ export async function uploadResultSheet(
   classId: string,
   input: { exam_name: string; exam_type?: string | null; session_id?: string | null; file_path: string },
   actorId?: string | null,
-  opts: { runOcr?: (filePath: string) => Promise<{ raw_text: string; engine: string; warnings: string[] }> } = {},
+  opts: {
+    runOcr?: (filePath: string) => Promise<{ raw_text: string; engine: string; warnings: string[] }>;
+    /** Vision-model runner (tests inject a stub). When absent and no
+     * runOcr stub was given, the env-gated runner is used — so the
+     * clerk-queue applier, which passes no opts, takes the same
+     * branch as the route. No key = Tesseract exactly as before. */
+    runVision?: VisionRunner;
+    /** Override the vision image preparation (tests inject a stub). */
+    prepareVisionImage?: (filePath: string) => Promise<PreprocessResult>;
+  } = {},
 ): Promise<UploadResult> {
   await assertClassInSchool(db, schoolId, classId);
   const exam = await upsertExam(db, schoolId, { name: input.exam_name, type: input.exam_type ?? undefined, session_id: input.session_id ?? null }, actorId ?? null);
@@ -357,6 +372,43 @@ export async function uploadResultSheet(
     },
   });
   try {
+    // VISION branch (2026-12-04, mirrors the student-list vision
+    // branch): structured rows are stored as JSON so review shows
+    // exactly what the model returned. Provider/config/transport
+    // errors propagate to the 'failed' catch below; a malformed
+    // model reply or a fired gate returns the unreadable outcome.
+    const visionRunner = opts.runVision ?? (opts.runOcr ? undefined : createResultVisionRunner());
+    if (visionRunner) {
+      const outcome = await processResultVisionImage(input.file_path, {
+        runVision: visionRunner,
+        ...(opts.prepareVisionImage ? { prepareVisionImage: opts.prepareVisionImage } : {}),
+      });
+      const stored = {
+        engine: 'vision',
+        headings: outcome.headings,
+        rows: outcome.rows,
+        warnings: outcome.warnings,
+        ...(outcome.gate ? { gate: outcome.gate } : {}),
+      };
+      await db.resultSheet.update({ where: { id: sheet.id }, data: { status: 'review', rawText: outcome.rawText, rowsJson: stored } });
+      await logCreate(db, {
+        schoolId,
+        actorId: actorId ?? null,
+        entity: 'result_sheet',
+        entityId: sheet.id,
+        after: { exam_id: exam.id, class_id: classId, status: 'review' },
+      });
+      await writeAudit(db, { schoolId, actorId: actorId ?? null, actorType: 'user', action: 'result_sheet.upload', entity: 'result_sheet', entityId: sheet.id, details: { class_id: classId, exam_id: exam.id, engine: 'vision', rows_found: outcome.rows.length, ...(outcome.gate ? { gate: outcome.gate } : {}) } });
+      return {
+        result_sheet_id: sheet.id,
+        exam_id: exam.id,
+        raw_text: outcome.rawText,
+        headings: outcome.headings,
+        rows: outcome.rows,
+        engine: 'vision',
+        warnings: outcome.warnings,
+      };
+    }
     const ocr = opts.runOcr ? await opts.runOcr(input.file_path) : await runOcr(input.file_path);
     const parsed = parseResultSheet(ocr.raw_text);
     await db.resultSheet.update({ where: { id: sheet.id }, data: { status: 'review', rawText: ocr.raw_text } });
@@ -383,12 +435,69 @@ export async function uploadResultSheet(
   }
 }
 
-/** Review data for a sheet: re-parse the stored raw text + link preview per row. */
+/** Stored vision read, validated defensively: anything malformed falls
+ * back to the Tesseract re-parse path below, never a crash. Rows are
+ * normalised with the full ParsedResultRow shape so the review table
+ * (which reads flags/confidence/extra unconditionally) always sees
+ * complete rows. */
+function storedVisionRead(rowsJson: unknown): { headings: string[]; rows: ParsedResultRow[]; warnings: string[]; gate?: 'unreadable' } | null {
+  if (!rowsJson || typeof rowsJson !== 'object' || Array.isArray(rowsJson)) return null;
+  const stored = rowsJson as Record<string, unknown>;
+  if (stored.engine !== 'vision' || !Array.isArray(stored.rows)) return null;
+  const rows: ParsedResultRow[] = [];
+  for (const r of stored.rows as unknown[]) {
+    if (!r || typeof r !== 'object') return null;
+    const row = r as Record<string, unknown>;
+    if (typeof row.student_name !== 'string') return null;
+    rows.push({
+      roll_no: typeof row.roll_no === 'number' ? row.roll_no : null,
+      student_name: row.student_name,
+      father_name: typeof row.father_name === 'string' ? row.father_name : null,
+      subject_marks: (row.subject_marks ?? {}) as Record<string, number>,
+      obtained_marks: typeof row.obtained_marks === 'number' ? row.obtained_marks : null,
+      total_marks: typeof row.total_marks === 'number' ? row.total_marks : null,
+      percentage: typeof row.percentage === 'number' ? row.percentage : null,
+      grade: typeof row.grade === 'string' ? row.grade : null,
+      position: typeof row.position === 'number' ? row.position : null,
+      remarks: typeof row.remarks === 'string' ? row.remarks : null,
+      extra: (row.extra ?? {}) as Record<string, string>,
+      confidence: (row.confidence ?? {}) as Record<string, number>,
+      flags: Array.isArray(row.flags) ? (row.flags as string[]) : [],
+    });
+  }
+  const headings = Array.isArray(stored.headings) ? stored.headings.filter((h): h is string => typeof h === 'string') : [];
+  const warnings = Array.isArray(stored.warnings) ? stored.warnings.filter((w): w is string => typeof w === 'string') : [];
+  return { headings, rows, warnings, ...(stored.gate === 'unreadable' ? { gate: 'unreadable' as const } : {}) };
+}
+
+/** Review data for a sheet: stored vision rows when present (review
+ * shows exactly what the model returned), otherwise re-parse the
+ * stored raw text exactly as before (Tesseract path, unchanged). */
 export async function getSheetForReview(db: Db, schoolId: string, sheetId: string): Promise<Record<string, unknown>> {
   const sheet = await db.resultSheet.findFirst({ where: { id: sheetId, schoolId, deletedAt: null } });
   if (!sheet) throw ApiError.notFound('Result sheet not found');
   const exam = await assertExamInSchool(db, schoolId, sheet.examId);
   const klass = await assertClassInSchool(db, schoolId, sheet.classId);
+  const stored = storedVisionRead((sheet as { rowsJson?: unknown }).rowsJson);
+  if (stored) {
+    const rows = [];
+    for (const row of stored.rows) {
+      const link = await linkStudentForRow(db, schoolId, sheet.classId, row);
+      rows.push({ ...row, link_preview: link });
+    }
+    return {
+      result_sheet_id: sheet.id,
+      exam: toPublicExam(exam),
+      class: { id: klass.id, name: klass.name, section: klass.section, display_name: `${klass.name}-${klass.section}` },
+      status: sheet.status,
+      raw_text: sheet.rawText ?? '',
+      headings: stored.headings,
+      warnings: stored.warnings,
+      rows,
+      engine: 'vision',
+      ...(stored.gate ? { gate: stored.gate } : {}),
+    };
+  }
   const parsed = parseResultSheet(sheet.rawText ?? '');
   const rows = [];
   for (const row of parsed.rows) {

@@ -45,6 +45,12 @@ interface ReviewData {
   headings: string[];
   warnings: string[];
   rows: ResultSheetReviewRow[];
+  /** Vision engine that read the sheet ('vision' when the Gemini path
+   * ran; absent for Tesseract sheets). */
+  engine?: string;
+  /** 'unreadable' when the vision garbage gate fired: no usable rows —
+   * the review screen shows the retake message instead of a table. */
+  gate?: 'unreadable';
 }
 
 /**
@@ -395,7 +401,13 @@ export default function ResultsPage() {
       const data = await api<ReviewData>(`/result-sheets/${up.result_sheet_id}`);
       setReview(data);
       setReviewRows(data.rows);
-      push('success', `Sheet read — ${data.rows.length} rows found. Review before saving.`);
+      // Gated uploads carry zero rows and the retake message in
+      // warnings — never announce "0 rows found" as a normal result.
+      if (data.gate === 'unreadable') {
+        push('error', 'Photo could not be read, retake or upload a clearer one');
+      } else {
+        push('success', `Sheet read — ${data.rows.length} rows found. Review before saving.`);
+      }
     } catch (e) {
       push('error', errText(e));
     } finally {
@@ -770,6 +782,17 @@ export default function ResultsPage() {
 
       {review && (
         <Modal title={`Review — ${review.exam.name} · Class ${review.class.display_name}`} onClose={() => { setReview(null); setReviewRows([]); }}>
+          {review.gate === 'unreadable' ? (
+            <div className="p-6 text-center">
+              <p className="text-4xl">📷</p>
+              <p className="mt-2 font-medium text-slate-800">Photo could not be read, retake or upload a clearer one</p>
+              <p className="mt-1 text-sm text-slate-500">Nothing was filled in — try a straighter, brighter retake.</p>
+              <div className="mt-4 flex justify-center gap-2">
+                <Button variant="secondary" onClick={() => { setReview(null); setReviewRows([]); }}>Upload a different photo</Button>
+              </div>
+            </div>
+          ) : (
+            <>
           <div className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
             ⚠️ Review before saving — OCR may contain errors. Nothing is saved until you confirm.
             {lowCount > 0 ? ` ${lowCount} low-confidence rows need a check.` : ' All rows are above the confidence threshold.'}
@@ -848,6 +871,8 @@ export default function ResultsPage() {
           <p className="mt-2 text-xs text-slate-500">Publish drafts SMS to parents.
             <Tooltip text="Drafts wait for admin approval in Messages before anything is sent. No student is ever created from a sheet row." />
           </p>
+            </>
+          )}
         </Modal>
       )}
 

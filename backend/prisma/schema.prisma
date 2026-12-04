@@ -777,6 +777,10 @@ model ResultSheet {
   filePath  String
   status    String           @default("processing")
   rawText   String?
+  /** Vision-OCR structured read {engine:'vision', headings, rows,
+   * warnings, gate?} — review shows it as-is. NULL for Tesseract
+   * sheets, which keep re-parsing rawText. */
+  rowsJson  Json?            @db.JsonB
   deletedAt DateTime?        @db.Timestamptz(6)
   createdAt DateTime         @default(now()) @db.Timestamptz(6)
 

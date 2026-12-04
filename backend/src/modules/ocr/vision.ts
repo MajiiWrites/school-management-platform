@@ -361,13 +361,21 @@ function providerMessage(bodyText: string): string | null {
 /**
  * Call the Gemini vision model with the prepared image and return the
  * model's RAW response: the parsed JSON object on success, or the raw
- * text when the model did not return parseable JSON (the service's
- * parseVisionResponse then turns that into the unreadable outcome —
+ * text when the model did not return parseable JSON (the caller's
+ * strict-JSON parser then turns that into the unreadable outcome —
  * a malformed model reply is never thrown as a provider failure).
  * Provider/config/transport failures throw VisionConfigError /
  * VisionProviderError and mark the upload 'failed' upstream.
+ *
+ * `prompt` / `responseSchema` default to the student-list reading: the
+ * result-sheet vision path (resultVision.ts) passes its own prompt +
+ * schema so the two readers share this ONE HTTP layer.
  */
-export async function runVisionModel(preparedPath: string): Promise<unknown> {
+export async function runVisionModel(
+  preparedPath: string,
+  prompt: string = VISION_MODEL_PROMPT,
+  responseSchema: unknown = VISION_RESPONSE_SCHEMA,
+): Promise<unknown> {
   const apiKey = process.env[VISION_API_KEY_ENV];
   if (!apiKey) throw new VisionConfigError();
   const model = process.env[VISION_MODEL_ENV] || VISION_DEFAULT_MODEL;
@@ -377,14 +385,14 @@ export async function runVisionModel(preparedPath: string): Promise<unknown> {
     contents: [
       {
         parts: [
-          { text: VISION_MODEL_PROMPT },
+          { text: prompt },
           { inline_data: { mime_type: visionMimeType(preparedPath), data: imageBase64 } },
         ],
       },
     ],
     generationConfig: {
       responseMimeType: 'application/json',
-      responseSchema: VISION_RESPONSE_SCHEMA,
+      responseSchema,
       temperature: 0,
       maxOutputTokens: 8192,
     },
